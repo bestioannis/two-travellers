@@ -1,5 +1,6 @@
-import { routesForCity } from "./flights.js";
-("use strict");
+import { knownAirportCodes, routesForCity } from "./flights.js";
+import { createFlightPanel } from "./flight-panel.js";
+import { localizePlaces, loadReading, guideSections } from "./places-guide.js";
 const $ = (id) => document.getElementById(id);
 const paths = {
   bag: '<rect x="3" y="7" width="18" height="14" rx="3"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M7 8v12m10-12v12m-5-9 2 2-2 2-2-2z"/>',
@@ -108,6 +109,7 @@ function handle(err) {
 }
 function showSheet(label, place = false) {
   if ($("sheet").open) $("sheet").close();
+  $("sheet").classList.remove("reader-open");
   $("sheet").classList.toggle("place-sheet", place);
   $("dialog-label").textContent = label;
   if (place) $("sheet").show();
@@ -151,6 +153,8 @@ function mapUpdate() {
 document.querySelectorAll("[data-scope]").forEach(
   (b) =>
     (b.onclick = () => {
+      closeFlights();
+      $("sheet").close();
       scope = b.dataset.scope;
       $("search").value = "";
       $("results").hidden = true;
@@ -162,6 +166,8 @@ document.querySelectorAll("[data-scope]").forEach(
     }),
 );
 $("layer").onchange = (e) => {
+  closeFlights();
+  $("sheet").close();
   layer = e.target.value;
   selected = "";
   mapUpdate();
@@ -176,11 +182,19 @@ $("basemap").onchange = () => {
   basemap = $("basemap").value;
   mapUpdate();
 };
-$("clear-flights").onclick = () => {
+const flightPanel = createFlightPanel(
+  $("flight-panel"),
+  () => controller,
+  () => {
+    closeFlights();
+    if (selected) showPlace(selected, true);
+  },
+);
+function closeFlights() {
   flightRequest++;
-  controller?.clearFlights();
-  $("clear-flights").hidden = true;
-};
+  flightPanel.close();
+  document.body.classList.remove("viewing-flights");
+}
 $("railway").onclick = () => {
   railway = !railway;
   $("railway").setAttribute("aria-pressed", String(railway));
@@ -190,8 +204,13 @@ $("plus").onclick = () => controller?.zoom(1.55);
 $("minus").onclick = () => controller?.zoom(1 / 1.55);
 $("reset").onclick = () => controller?.reset();
 function navigate() {
+  const previousPage = page;
   page = location.hash.slice(1);
   if (!Object.hasOwn(titles, page)) page = "map";
+  if (page !== previousPage) {
+    closeFlights();
+    $("sheet").close();
+  }
   document.body.dataset.view = page;
   const [k, h, p] = titles[page];
   $("kicker").textContent = k;
@@ -348,6 +367,8 @@ function refresh() {
 }
 window.addEventListener("travelstore:change", () => {
   refresh();
+  if ($("sheet").open && $("place-body") && byId.has(selected))
+    updateStatusButtons(selected);
   if (
     $("sheet").open &&
     $("dialog-label").textContent === "SHARED PASSPORT" &&
@@ -362,53 +383,47 @@ document.querySelectorAll("[data-filter]").forEach(
       refresh();
     }),
 );
-let markMode = "browse";
-document.querySelectorAll("[data-mark]").forEach(
-  (b) =>
-    (b.onclick = () => {
-      markMode = b.dataset.mark;
-      document
-        .querySelectorAll("[data-mark]")
-        .forEach((t) => t.setAttribute("aria-pressed", t === b));
-      $("mark-hint").textContent =
-        markMode === "browse" ? "点地点或地名查看" : "连续点选地点即可标记";
-    }),
-);
-async function markPlace(id, next, fields) {
+const statusLabel = { visited: "去过", wish: "想去" };
+function sameRecord(a, b) {
+  if (!a || !b) return a === b;
+  return a.status === b.status && a.date === b.date && a.note === b.note;
+}
+async function changeMark(id, next) {
   const previous = S.records()[id] || null;
-  const record = {
-    status: next,
-    note: previous?.note || "",
-    date: previous?.date || "",
-    ...fields,
-  };
-  await S.save(id, record);
+  await S.save(id, next);
   const name = byId.get(id).name;
   notify(
-    name + " · " + (next === "visited" ? "已标去过" : "已标想去"),
+    name +
+      (next
+        ? " · 已保存到" +
+          (next.status === "visited" ? "足迹手记" : "旅行心愿单")
+        : " · 已取消标记"),
     async () => {
-      const current = S.records()[id];
-      if (
-        !current ||
-        current.status !== record.status ||
-        current.note !== record.note ||
-        current.date !== record.date
-      ) {
-        notify("这条记录已更新");
-        return;
-      }
+      if (!sameRecord(S.records()[id] || null, next))
+        return notify("记录已有新修改");
       await S.save(id, previous);
-      notify("已撤销标记");
+      if ($("sheet").open && selected === id && $("note")) {
+        $("note").value = previous?.note || "";
+        $("trip-date").value = previous?.date || "";
+      }
+      notify("已撤销");
     },
   );
 }
 function chooseOnMap(id) {
-  if (markMode === "browse") {
-    showPlace(id);
-    return;
+  showPlace(id);
+}
+function updateStatusButtons(id) {
+  const current = S.records()[id];
+  $("record-state").textContent = current
+    ? "已加入" + (current.status === "wish" ? "旅行心愿单" : "足迹手记")
+    : "我的旅行标记";
+  for (const key of ["visited", "wish"]) {
+    $(key).setAttribute("aria-pressed", current?.status === key);
   }
-  selected = id;
-  markPlace(id, markMode).catch(handle);
+  $("remove").hidden = !current;
+  $("save").hidden = !current;
+  $("note-hint").hidden = !!current;
 }
 function countryJournal(p) {
   if (p.type !== "country") return "";
@@ -435,13 +450,11 @@ function countryJournal(p) {
     "</section>"
   );
 }
-function showPlace(id, fly = false) {
+function showPlace(id, fly = false, moveCamera = true) {
   const p = byId.get(id);
   if (!p) return;
+  closeFlights();
   selected = id;
-  flightRequest++;
-  controller?.clearFlights();
-  $("clear-flights").hidden = true;
   $("results").hidden = true;
   if (fly) {
     location.hash = "map";
@@ -449,170 +462,210 @@ function showPlace(id, fly = false) {
     layer = p.tourist ? "city" : p.type;
     layers();
     navigate();
-    controller?.focus(id);
-  } else {
-    mapUpdate();
-    controller?.focus(id);
-  }
-  const r = S.records()[id] || { note: "", date: "", status: "" };
-  const status = r.status;
-  const links = [];
-  function link(label, url) {
-    try {
-      if (new URL(url).protocol === "https:")
-        links.push(
-          '<a class="action" href="' +
-            esc(url) +
-            '" target="_blank" rel="noopener noreferrer">' +
-            label +
-            " ↗</a>",
-        );
-    } catch {}
-  }
-  link(
-    "地理与历史",
-    p.wiki?.startsWith("https://")
-      ? p.wiki
-      : "https://zh.wikipedia.org/wiki/" + encodeURIComponent(p.wiki || p.name),
-  );
-  link(
-    "旅行指南",
-    p.guideUrl ||
-      "https://zh.wikivoyage.org/wiki/Special:Search?search=" +
-        encodeURIComponent(p.name),
-  );
-  if (p.heritageUrl) link("遗产资料", p.heritageUrl);
-  if (p.contextUrl) link("国家背景来源", p.contextUrl);
-  if (p.sourceUrl) link("地点资料", p.sourceUrl);
-  showSheet(types[p.type] + "  /  " + countryLabel(p), true);
+  } else mapUpdate();
+  if (moveCamera) controller?.focus(id);
+  const record = S.records()[id];
+  const canFly =
+    p.tourist ||
+    p.type === "city" ||
+    p.type === "prefecture" ||
+    !!knownAirportCodes(p).length;
+  const title = types[p.tourist ? "city" : p.type] + "  /  " + countryLabel(p);
+  showSheet(title, true);
   $("detail").innerHTML =
-    "<h2>" +
+    '<div id="place-body"><h2>' +
     esc(p.name) +
-    '</h2><div class="quick-status actions">' +
-    btn("visited", "✓ 去过", "primary") +
-    btn("wish", "♡ 想去", "wanted") +
-    '</div><p id="form-msg" role="status">' +
-    (status
-      ? "当前标记 · " + (status === "visited" ? "去过" : "想去")
-      : "点选即保存") +
-    "</p>" +
-    '<details class="edit-trip" ' +
-    (r.note || r.date ? "open" : "") +
-    '><summary>日期和手记</summary><label for="trip-date">旅行日期</label><input type="date" id="trip-date" value="' +
-    esc(r.date) +
-    '"><label for="note">旅行手记</label><textarea rows="3" maxlength="6000" id="note" placeholder="记下那天的回忆或下一次的计划"></textarea>' +
-    (status
-      ? '<div class="actions">' + btn("save", "保存手记", "primary") + "</div>"
-      : "<p>填写后，点上方「去过」或「想去」保存。</p>") +
+    "</h2>" +
+    '<div class="mark-header"><span id="record-state" aria-live="polite"></span><button type="button" id="remove" class="unmark" hidden>取消标记</button></div>' +
+    '<div class="quick-status actions" role="group" aria-label="旅行标记">' +
+    btn("visited", "✓ 去过") +
+    btn("wish", "♡ 想去") +
+    "</div>" +
+    '<div id="remove-prompt" hidden><p>取消后，这条记录的日期和手记也会移除。</p>' +
+    btn("confirm-remove", "移除这条记录") +
+    btn("keep-record", "保留记录") +
+    "</div>" +
+    (canFly
+      ? '<section class="route-entry"><div class="route-entry-head"><b>直飞航线</b><span id="route-count" role="status">读取时刻表…</span></div><div class="route-buttons"><button type="button" data-open-routes="domestic" disabled>国内</button><button type="button" data-open-routes="international" disabled>国际及地区</button></div></section>'
+      : "") +
+    '<div class="read-choices">' +
+    btn("read-geo", "地理与历史") +
+    btn("read-travel", "旅行指南") +
+    "</div>" +
+    '<details class="edit-trip"><summary>日期和手记</summary><label for="trip-date">旅行日期</label><input type="date" id="trip-date"><label for="note">旅行手记</label><textarea rows="3" maxlength="10000" id="note"></textarea><p id="note-hint">点「去过」或「想去」保存日期和手记。</p>' +
+    btn("save", "保存手记", "primary") +
     "</details>" +
     countryJournal(p) +
-    (p.type === "country" ? "" : btn("street-view", "放大查看周边 ↗")) +
-    (p.tourist
-      ? btn("city-flights", "查看出发航线") +
-        '<div id="flight-info" aria-live="polite"></div>'
-      : "") +
-    "<p>" +
-    esc(p.overview || p.name + "位于" + p.country + "。") +
-    "</p>" +
-    (p.sights ? "<h3>景点与周边</h3><p>" + esc(p.sights) + "</p>" : "") +
-    (p.tip
-      ? "<h3>旅行提示</h3><p>" +
-        esc(p.tip) +
-        "</p>" +
-        (p.tipSource
-          ? '<p class="tip-source"><a target="_blank" rel="noopener noreferrer" href="' +
-            esc(p.tipSource) +
-            '">' +
-            esc(p.tipSourceLabel) +
-            " ↗</a></p>"
-          : "")
-      : "") +
-    '<div class="actions">' +
-    links.join("") +
-    "</div>" +
-    (status
-      ? '<div class="actions">' + btn("remove", "移除标记") + "</div>"
-      : "");
-  $("note").value = r.note;
-  if ($("city-flights"))
-    $("city-flights").onclick = async () => {
-      const token = ++flightRequest;
-      $("city-flights").disabled = true;
-      $("flight-info").textContent = "正在读取城市机场与航线…";
+    (p.type === "country" ? "" : btn("street-view", "放大查看周边")) +
+    '</div><div id="place-reader" hidden><button type="button" class="reader-back">‹ 返回地点</button><article></article></div>';
+  $("sheet").scrollTop = 0;
+  $("note").value = record?.note || "";
+  $("trip-date").value = record?.date || "";
+  updateStatusButtons(id);
+
+  for (const key of ["visited", "wish", "save"]) {
+    $(key).onclick = async () => {
+      const status = key === "save" ? S.records()[id]?.status : key;
+      if (!status) return;
       try {
-        const data = await routesForCity(p);
-        if (token !== flightRequest || selected !== id) return;
-        $("flight-info").innerHTML =
-          "<p>" +
-          esc(data.codes.join(" / ") || "暂无匹配机场") +
-          " · 已收录 " +
-          data.rows.length +
-          " 个直飞目的地</p><p>资料更新 " +
-          esc(data.generated) +
-          "。基于公开运输记录，覆盖范围有限，航线运营可能变化。</p>" +
-          "<details><summary>目的地列表</summary>" +
-          data.rows
-            .map((a) => "<p>" + esc(a.city) + " · " + esc(a.code) + "</p>")
-            .join("") +
-          '</details><p><a href="https://airportmiles.com/api" target="_blank" rel="noopener">AirportMiles 航线来源 ↗</a></p>';
-        if (data.rows.length) {
-          scope = "world";
-          layers();
-          mapUpdate();
-          controller?.showFlights(data, [+p.lon, +p.lat]);
-          $("clear-flights").hidden = false;
-        }
-      } catch (error) {
-        if (token === flightRequest)
-          $("flight-info").textContent = error.message;
-      } finally {
-        if (token === flightRequest && $("city-flights"))
-          $("city-flights").disabled = false;
+        $("remove-prompt").hidden = true;
+        await changeMark(id, {
+          status,
+          note: $("note").value,
+          date: $("trip-date").value,
+        });
+      } catch (e) {
+        handle(e);
       }
     };
+  }
+  async function remove() {
+    try {
+      await changeMark(id, null);
+      if (selected !== id || !$("note")) return;
+      $("note").value = $("trip-date").value = "";
+      $("remove-prompt").hidden = true;
+    } catch (e) {
+      handle(e);
+    }
+  }
+  $("remove").onclick = () => {
+    const latest = S.records()[id];
+    if (
+      latest?.note ||
+      latest?.date ||
+      $("note").value ||
+      $("trip-date").value
+    ) {
+      $("remove-prompt").hidden = false;
+      $("keep-record").focus({ preventScroll: true });
+    } else remove();
+  };
+  $("confirm-remove").onclick = remove;
+  $("keep-record").onclick = () => {
+    $("remove-prompt").hidden = true;
+    $("remove").focus();
+  };
+  if (canFly) prepareRoutes(p);
+  for (const key of ["geo", "travel"])
+    $("read-" + key).onclick = () => showReading(p, key, title);
   if ($("street-view"))
     $("street-view").onclick = () => {
       $("sheet").close();
       location.hash = "map";
-      scope = p.country === "中国" && p.type !== "country" ? "china" : "world";
+      scope = p.country === "中国" ? "china" : "world";
       layer = p.tourist ? "city" : p.type;
       layers();
       navigate();
       controller?.focus(id, { street: true });
     };
-  async function commit(next) {
-    const record = { date: $("trip-date").value, note: $("note").value };
-    try {
-      await markPlace(id, next, record);
-      $("sheet").close();
-    } catch (e) {
-      $("form-msg").textContent = e.message;
-    }
-  }
-  for (const next of ["visited", "wish"]) {
-    $(next).setAttribute("aria-pressed", next === status);
-    $(next).onclick = () => commit(next);
-  }
-  if ($("save")) $("save").onclick = () => commit(status);
-  if ($("remove"))
-    $("remove").onclick = async () => {
-      try {
-        await S.save(id, null);
+}
+async function prepareRoutes(place) {
+  const token = ++flightRequest;
+  const count = $("route-count");
+  const buttons = [...document.querySelectorAll("[data-open-routes]")];
+  try {
+    const network = await routesForCity(place, places);
+    if (token !== flightRequest || !count.isConnected) return;
+    count.textContent = network.codes.join(" / ") || "暂无匹配机场";
+    for (const button of buttons) {
+      const mode = button.dataset.openRoutes;
+      button.disabled = !network.codes.length;
+      button.textContent =
+        (mode === "domestic" ? "国内" : "国际及地区") +
+        " · " +
+        network.counts[mode];
+      button.onclick = () => {
         $("sheet").close();
-        notify("已移除标记");
-      } catch (e) {
-        handle(e);
-      }
-    };
+        scope = "world";
+        layer = "city";
+        location.hash = "map";
+        layers();
+        navigate();
+        mapUpdate();
+        document.body.classList.add("viewing-flights");
+        flightPanel.open(place, network, mode);
+      };
+    }
+  } catch (e) {
+    if (token !== flightRequest || !count.isConnected) return;
+    count.replaceChildren();
+    const retry = document.createElement("button");
+    retry.textContent = "重新加载";
+    retry.onclick = () => prepareRoutes(place);
+    count.append(retry);
+  }
+}
+async function showReading(place, key, label) {
+  const reader = $("place-reader"),
+    article = reader.querySelector("article");
+  $("place-body").hidden = true;
+  reader.hidden = false;
+  reader.dataset.category = key;
+  $("sheet").classList.add("reader-open");
+  $("sheet").scrollTop = 0;
+  $("dialog-label").textContent = place.name;
+  const back = reader.querySelector("button");
+  back.focus({ preventScroll: true });
+  back.onclick = () => {
+    reader.hidden = true;
+    $("place-body").hidden = false;
+    $("sheet").classList.remove("reader-open");
+    $("dialog-label").textContent = label;
+    $("sheet").scrollTop = 0;
+    $("read-" + key).focus({ preventScroll: true });
+  };
+  const render = (library) => {
+    const info = guideSections(place, key, library);
+    const urls = new Set();
+    const refs = [];
+    function cite(name, url) {
+      if (!url?.startsWith("https://") || urls.has(url)) return;
+      urls.add(url);
+      refs.push(
+        '<a href="' +
+          esc(url) +
+          '" target="_blank" rel="noopener noreferrer">' +
+          esc(name) +
+          "</a>",
+      );
+    }
+    if (info.article)
+      cite(
+        "维基导游 · " + info.article.title + "（修订版）",
+        "https://zh.wikivoyage.org/w/index.php?oldid=" +
+          encodeURIComponent(info.revision),
+      );
+    cite(place.tipSourceLabel || "旅行提示来源", place.tipSource);
+    cite("地点背景来源", place.contextUrl || place.sourceUrl);
+    cite("遗产资料来源", place.heritageUrl);
+    if (!refs.length) cite("目的地资料来源", place.guideUrl || place.wiki);
+    article.innerHTML =
+      "<h2>" +
+      esc(key === "geo" ? "地理与历史" : "旅行指南") +
+      "</h2>" +
+      info.rows
+        .map(
+          ([title, text]) =>
+            "<h3>" + esc(title) + "</h3><p>" + esc(text) + "</p>",
+        )
+        .join("") +
+      (refs.length
+        ? '<details class="sources"><summary>资料来源</summary>' +
+          refs.join(" · ") +
+          "</details>"
+        : "");
+  };
+  render(null);
+  try {
+    const library = await loadReading();
+    if (reader.isConnected && !reader.hidden && reader.dataset.category === key)
+      render(library);
+  } catch {}
 }
 document.body.addEventListener("click", (e) => {
   const b = e.target.closest("[data-place]");
-  if (b) {
-    if (page === "map" && markMode !== "browse" && b.closest("#results")) {
-      $("results").hidden = true;
-      chooseOnMap(b.dataset.place);
-    } else showPlace(b.dataset.place, true);
-  }
+  if (b) showPlace(b.dataset.place, true);
   if (!e.target.closest(".search-wrap")) $("results").hidden = true;
 });
 function search() {
@@ -621,16 +674,17 @@ function search() {
     $("results").hidden = true;
     return;
   }
+  const saved = S.records();
   const rows = places
     .filter(
       (p) =>
-        p.lookup.includes(q) &&
-        (p.type !== "city" || p.tourist || S.records()[p.id]),
+        p.lookup.includes(q) && (p.type !== "city" || p.tourist || saved[p.id]),
     )
     .sort(
       (a, b) =>
         (b.name.toLowerCase() === q) - (a.name.toLowerCase() === q) ||
         (b.type === "country") - (a.type === "country") ||
+        Number(b.tourist) - Number(a.tourist) ||
         (b.type === "city") - (a.type === "city"),
     )
     .slice(0, 35);
@@ -645,7 +699,7 @@ function search() {
             "</strong><small>" +
             esc(countryLabel(p)) +
             " · " +
-            types[p.type] +
+            types[p.tourist ? "city" : p.type] +
             "</small></button>",
         )
         .join("")
@@ -744,6 +798,7 @@ async function boot() {
       }),
     );
     places = [...new Map([...atlas, ...extra].map((p) => [p.id, p])).values()];
+    localizePlaces(places);
     const touristIds = new Set(tourist.cities);
     for (const p of places) p.tourist = touristIds.has(p.id);
     const frequencies = new Map();
@@ -760,7 +815,16 @@ async function boot() {
     worldShapes = world;
     for (const p of places) {
       byId.set(p.id, p);
-      p.lookup = [p.name, p.alias, p.country, p.parent, p.region]
+      p.lookup = [
+        p.name,
+        p.originalName,
+        p.alias,
+        p.country,
+        p.originalCountry,
+        p.parent,
+        p.region,
+        ...(p.tourist || p.type === "city" ? knownAirportCodes(p) : []),
+      ]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();

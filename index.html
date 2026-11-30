@@ -53,7 +53,7 @@
             type="search"
             autocomplete="off"
             aria-label="搜索地点"
-            placeholder="搜索国家、城市或景点"
+            placeholder="搜索地点或机场代码"
           />
           <div id="results" hidden></div>
         </div>
@@ -85,9 +85,59 @@
             </div>
             <div class="canvas-frame">
               <div id="atlas" aria-label="可交互旅行地图"></div>
-              <button id="clear-flights" class="clear-flights" hidden>
-                收起航线
-              </button>
+              <section
+                id="flight-panel"
+                class="flight-panel"
+                aria-label="出发航线"
+                hidden
+              >
+                <div class="flight-heading">
+                  <div>
+                    <b class="flight-codes"></b>
+                    <h2 class="flight-origin"></h2>
+                  </div>
+                  <button
+                    class="flight-close"
+                    type="button"
+                    aria-label="关闭航线"
+                  >
+                    ×
+                  </button>
+                </div>
+                <div class="flight-modes" role="group" aria-label="航线范围">
+                  <button type="button" data-flight-mode="domestic">
+                    国内 <b></b></button
+                  ><button type="button" data-flight-mode="international">
+                    国际及地区 <b></b>
+                  </button>
+                </div>
+                <div class="flight-focus" aria-live="polite" hidden>
+                  <div>
+                    <strong class="flight-itinerary"></strong
+                    ><span class="flight-distance"></span>
+                  </div>
+                  <button type="button" class="flight-all">看全部</button>
+                </div>
+                <details>
+                  <summary>目的地列表</summary>
+                  <div class="flight-list"></div>
+                </details>
+                <details class="flight-meta">
+                  <summary>数据说明</summary>
+                  <p>
+                    按目的地机场计数。内地往返港澳台列入「国际及地区」。含已公布将开航或复航的直飞班次，部分季节性或待核验航线可能缺失。
+                  </p>
+                </details>
+                <div class="flight-credit">
+                  <small class="flight-date"></small
+                  ><a
+                    href="https://whatflieswhere.com/data/routes"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >WhatFliesWhere</a
+                  >
+                </div>
+              </section>
               <div class="map-zoom">
                 <button id="plus" aria-label="放大">＋</button
                 ><button id="minus" aria-label="缩小">−</button
@@ -95,16 +145,6 @@
                   <i data-i="fit"></i>
                 </button>
               </div>
-            </div>
-            <div class="mark-tools" aria-label="地图操作">
-              <div class="mark-options" role="group" aria-label="标记模式">
-                <button data-mark="browse" aria-pressed="true">浏览</button>
-                <button data-mark="visited" aria-pressed="false">
-                  ✓ 标去过
-                </button>
-                <button data-mark="wish" aria-pressed="false">♡ 标想去</button>
-              </div>
-              <small id="mark-hint">点地点或地名查看</small>
             </div>
           </article>
         </div>

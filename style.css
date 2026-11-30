@@ -1224,3 +1224,66 @@ body[data-view="map"] #map-page .map-head {
 #basemap {
   width: 74px;
 }
+
+/* Place actions and the in-app reader share one sheet, preserving the trip draft. */
+[hidden] { display:none !important; }
+.mark-header,.route-entry-head,.flight-heading,.flight-credit,.flight-focus {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mark-header {min-height:40px;border-top:1px solid #d9dfd5;margin-top:8px;font-size:14px;color:#466258}
+.unmark {font:inherit;font-weight:650;color:#994d38;text-decoration:underline;text-underline-offset:3px;padding:10px 3px;min-height:44px;background:transparent}
+#sheet.place-sheet .quick-status {display:flex;gap:8px;margin:0 0 13px}
+.quick-status .action {min-height:43px;background:#fffdf7;border:1px solid #b7c4bc;color:#38564c;outline:none}
+.quick-status #visited[aria-pressed=true] {background:#245e50;color:white;border-color:#245e50}
+.quick-status #wish[aria-pressed=true] {background:#8a4c30;color:white;border-color:#8a4c30}
+#remove-prompt {padding:8px 10px;border:1px solid #e1c3b2;border-radius:10px;margin-bottom:10px}
+#remove-prompt button {margin:4px}
+.route-entry {background:#eaf1ec;border:1px solid #cedbd1;border-radius:14px;padding:10px 12px}
+.route-entry-head {font-size:15px;margin-bottom:8px}
+#route-count,.flight-codes,.flight-itinerary,.flight-list b {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em}
+#route-count {font-size:12px;color:#496659}
+.route-buttons,.read-choices,.flight-modes {display:flex;gap:6px}
+.route-buttons button {flex:1;border-radius:9px;background:#fffdf7;color:#214d42;border:1px solid #bccdc2;min-height:42px;font-size:14px;font-weight:650}
+.route-buttons button:disabled {opacity:.6}
+.read-choices {margin-top:10px}
+.read-choices .action {flex:1;min-height:44px}
+#sheet.place-sheet {max-height:min(52vh,510px)}
+#sheet.reader-open {max-height:min(72vh,700px);width:min(480px,calc(100vw - 24px))}
+.reader-back {min-height:42px;color:#296354;font:inherit;font-weight:650;background:transparent}
+#place-reader article p {font-size:16px;line-height:1.72}
+#place-reader .sources {margin:16px 0 4px;font-size:13px;color:#4d665a}
+.sources summary {padding:8px 0;cursor:pointer}
+.sources a {color:inherit}
+.flight-panel {position:absolute;z-index:6;left:16px;bottom:calc(var(--base,12px) + 78px);width:min(330px,calc(100vw - 28px));padding:14px 16px;border:1px solid #7d9fa788;border-radius:20px;color:#ecf7f5;background:#10242ff5;box-shadow:0 8px 30px #06131e4a;max-height:54dvh;overflow:auto}
+.flight-codes {display:block;font-size:12px;color:#ace6de}
+.flight-origin {font-size:22px;line-height:1.18;margin:3px 0 8px;color:#f4faf8}
+.flight-close,.flight-all {color:#d8e9ed;background:#28434f}
+.flight-close {font-size:21px;width:42px;height:42px;border-radius:50%}
+.flight-modes {background:#071923;padding:3px;border-radius:12px}
+.flight-modes button {flex:1;min-height:39px;border-radius:9px;background:transparent;color:#c1d2d8;font-weight:600}
+.flight-modes button[aria-pressed=true] {background:#c7eee5;color:#123b37}
+.flight-modes b {font-variant-numeric:tabular-nums;margin-left:4px}
+.flight-panel details {margin-top:6px}
+.flight-panel summary {min-height:42px;padding:10px 0;cursor:pointer;font-size:14px}
+.flight-list {max-height:20dvh;overflow:auto;overscroll-behavior:contain;color:#b9cdd4}
+.flight-list button {display:flex;justify-content:space-between;width:100%;gap:8px;text-align:left;border-top:1px solid #33505c;background:transparent;color:#e5efef;padding:10px 2px;min-height:40px}
+.flight-list b {color:#b0d5d6}
+.flight-credit {border-top:1px solid #334b56;padding-top:8px;color:#b7cbd0;font-size:11px}
+.flight-credit small {font-size:inherit}
+.flight-credit a {color:inherit}
+.flight-focus {padding:10px 0 0}
+.flight-itinerary,.flight-distance {display:block}
+.flight-itinerary {color:#ffdc97;font-size:17px}
+.flight-distance {margin-top:4px;color:#dde9eb;font-size:13px}
+.flight-all {border-radius:9px;min-height:36px;padding:4px 8px}
+.viewing-flights .map-head,.viewing-flights .search-wrap {visibility:hidden}
+body[data-view="map"] #toast {bottom:calc(var(--base) + 82px);padding:7px 12px;max-width:95vw;width:max-content}
+body[data-view="map"]:has(#sheet.place-sheet[open]) #toast {top:calc(var(--top,10px) + 104px);bottom:auto}
+@media (max-width:760px) {
+  #sheet.place-sheet {max-height:47dvh}
+  #sheet.reader-open {max-height:72dvh}
+  .flight-panel {left:10px;bottom:calc(var(--base) + 78px);width:min(342px,calc(100vw - 68px))}
+  .viewing-flights .map-zoom {right:6px}
+}
+
+.flight-panel .flight-meta {margin:0;color:#c1d1d7;font-size:12px}
+.flight-meta summary {font-size:12px;min-height:30px;padding:3px 0 7px}
+.flight-meta p {font-size:13px;line-height:1.5;margin:0 0 10px}

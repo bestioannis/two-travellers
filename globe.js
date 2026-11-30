@@ -1,3 +1,4 @@
+import { mainlandMapLabel } from "./places-guide.js";
 import * as maplibregl from "./maplibre-gl.mjs";
 const collection = (features) => ({ type: "FeatureCollection", features });
 const feature = (geometry, properties = {}) => ({
@@ -131,6 +132,7 @@ function mount(root, { places, world, onSelect, stats = false }) {
     lastModeKey = "",
     metroKey = "",
     railLoaded = false;
+  let flightView = null;
   const byId = new Map(places.map((p) => [p.id, p])),
     coarse = new Map(),
     fine = new Map(),
@@ -173,6 +175,8 @@ function mount(root, { places, world, onSelect, stats = false }) {
       railwayOverview: { type: "geojson", data: empty(), tolerance: 0.8 },
       flights: { type: "geojson", data: empty(), tolerance: 0.2 },
       airports: { type: "geojson", data: empty() },
+      flightHubs: { type: "geojson", data: empty() },
+      flightPlane: { type: "geojson", data: empty() },
     },
     layers: [
       {
@@ -371,7 +375,7 @@ function mount(root, { places, world, onSelect, stats = false }) {
           ["literal", ["state", "city", "town"]],
         ],
         layout: {
-          "text-field": ["coalesce", ["get", "name:zh"], ["get", "name"]],
+          "text-field": mainlandMapLabel,
           "text-font": font,
           "text-size": [
             "interpolate",
@@ -419,39 +423,157 @@ function mount(root, { places, world, onSelect, stats = false }) {
         id: "flight-routes",
         type: "line",
         source: "flights",
-        layout: { "line-cap": "round" },
+        layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-          "line-color": "#77d7f3",
-          "line-width": 1.3,
-          "line-opacity": 0.65,
+          "line-color": "#b4e8ef",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 0, 0.9, 6, 1.45],
+          "line-opacity": 0.53,
         },
+      },
+      {
+        id: "flight-focus-glow",
+        type: "line",
+        source: "flights",
+        filter: ["==", ["get", "to"], ""],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#fdc66e",
+          "line-opacity": 0.52,
+          "line-width": 7,
+          "line-blur": 4,
+        },
+      },
+      {
+        id: "flight-focus-line",
+        type: "line",
+        source: "flights",
+        filter: ["==", ["get", "to"], ""],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#ffdb97", "line-width": 2.35 },
       },
       {
         id: "flight-airports",
         type: "circle",
         source: "airports",
         paint: {
-          "circle-color": "#a8efff",
-          "circle-radius": 3,
-          "circle-stroke-color": "#062d42",
-          "circle-stroke-width": 1,
+          "circle-color": "#c7e9e9",
+          "circle-radius": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            0,
+            1.8,
+            6,
+            3.2,
+          ],
+          "circle-stroke-color": "#163547",
+          "circle-stroke-width": 0.8,
         },
       },
       {
         id: "flight-airport-labels",
         type: "symbol",
         source: "airports",
-        minzoom: 3,
+        filter: ["<", ["get", "rank"], 8],
         layout: {
           "text-field": ["get", "code"],
           "text-font": font,
-          "text-size": 11,
-          "text-offset": [0, 0.8],
+          "text-size": 10,
+          "text-letter-spacing": 0.13,
+          "text-offset": [0.55, 0],
+          "text-anchor": "left",
+          "text-padding": 8,
+          "symbol-sort-key": ["get", "rank"],
         },
         paint: {
-          "text-color": "white",
-          "text-halo-color": "#163249",
-          "text-halo-width": 1,
+          "text-color": "#eef9fb",
+          "text-halo-color": "#102b37",
+          "text-halo-width": 1.4,
+        },
+      },
+      {
+        id: "flight-endpoint",
+        type: "circle",
+        source: "airports",
+        filter: ["==", ["get", "code"], ""],
+        paint: {
+          "circle-color": "#112735",
+          "circle-stroke-color": "#ffda99",
+          "circle-stroke-width": 2.0,
+          "circle-radius": 4.5,
+        },
+      },
+      {
+        id: "flight-endpoint-label",
+        type: "symbol",
+        source: "airports",
+        filter: ["==", ["get", "code"], ""],
+        layout: {
+          "text-field": ["get", "code"],
+          "text-font": font,
+          "text-size": 13,
+          "text-letter-spacing": 0.12,
+          "text-offset": [0, -1.12],
+          "text-allow-overlap": true,
+        },
+        paint: {
+          "text-color": "#fff6e2",
+          "text-halo-color": "#182633",
+          "text-halo-width": 2,
+        },
+      },
+      {
+        id: "flight-hub-aura",
+        type: "circle",
+        source: "flightHubs",
+        paint: {
+          "circle-radius": 13,
+          "circle-color": "#ffc46e",
+          "circle-opacity": 0.25,
+          "circle-blur": 0.55,
+        },
+      },
+      {
+        id: "flight-hub",
+        type: "circle",
+        source: "flightHubs",
+        paint: {
+          "circle-color": "#ffcc73",
+          "circle-radius": 5.0,
+          "circle-stroke-color": "#1e2d38",
+          "circle-stroke-width": 1.8,
+        },
+      },
+      {
+        id: "flight-hub-label",
+        type: "symbol",
+        source: "flightHubs",
+        layout: {
+          "text-field": ["get", "code"],
+          "text-font": font,
+          "text-size": 13,
+          "text-offset": [0, 1.15],
+          "text-letter-spacing": 0.14,
+          "text-padding": 2,
+        },
+        paint: {
+          "text-color": "#ffe4af",
+          "text-halo-color": "#122632",
+          "text-halo-width": 2,
+        },
+      },
+      {
+        id: "flight-plane",
+        type: "symbol",
+        source: "flightPlane",
+        layout: {
+          "icon-image": "flight-plane-mark",
+          "icon-size": 0.8,
+          "icon-rotate": ["get", "bearing"],
+          "icon-rotation-alignment": "map",
+          "icon-pitch-alignment": "map",
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
         },
       },
       {
@@ -556,6 +678,7 @@ function mount(root, { places, world, onSelect, stats = false }) {
       state.basemap,
       state.transit,
       state.railway,
+      Boolean(flightView),
     ].join("|");
     if (modeKey !== lastModeKey) {
       lastModeKey = modeKey;
@@ -576,11 +699,36 @@ function mount(root, { places, world, onSelect, stats = false }) {
           "visibility",
           normal ? "visible" : "none",
         );
+      for (const id of [
+        "destination-dots",
+        "destination-names",
+        "area-hit",
+        "area-border",
+        "place-labels",
+        "roads",
+      ]) {
+        map.setLayoutProperty(
+          id,
+          "visibility",
+          flightView ? "none" : "visible",
+        );
+      }
+      map.setPaintProperty(
+        "satellite",
+        "raster-saturation",
+        flightView ? -0.54 : 0,
+      );
+      map.setPaintProperty(
+        "satellite",
+        "raster-brightness-max",
+        flightView ? 0.64 : 1,
+      );
+      if (flightView) styleFlights();
       for (const id of ["railways", "railway-overview", "railway-stations"])
         map.setLayoutProperty(
           id,
           "visibility",
-          state.railway ? "visible" : "none",
+          state.railway && !flightView ? "visible" : "none",
         );
       for (const id of [
         "metro-casing",
@@ -591,7 +739,7 @@ function mount(root, { places, world, onSelect, stats = false }) {
         map.setLayoutProperty(
           id,
           "visibility",
-          state.transit ? "visible" : "none",
+          state.transit && !flightView ? "visible" : "none",
         );
       for (const id of ["place-labels", "destination-names"]) {
         map.setPaintProperty(id, "text-color", normal ? "#213f4b" : "#fff7e9");
@@ -601,7 +749,7 @@ function mount(root, { places, world, onSelect, stats = false }) {
           normal ? "#fffdf6" : "#152d33",
         );
       }
-      if (state.railway && !railLoaded) {
+      if (state.railway && !flightView && !railLoaded) {
         railLoaded = true;
         getJSON("./railways-overview.json")
           .then((data) => {
@@ -612,6 +760,7 @@ function mount(root, { places, world, onSelect, stats = false }) {
           });
       }
     }
+    if (flightView) return;
     const band = Math.min(5, Math.floor(map.getZoom()));
     const key = [
       state.scope,
@@ -681,7 +830,13 @@ function mount(root, { places, world, onSelect, stats = false }) {
     return pending.get(file);
   }
   async function refine() {
-    if (!loaded || disposed || state.layer === "city" || map.getZoom() < 4)
+    if (
+      !loaded ||
+      disposed ||
+      flightView ||
+      state.layer === "city" ||
+      map.getZoom() < 4
+    )
       return;
     const token = ++revision;
     try {
@@ -739,7 +894,14 @@ function mount(root, { places, world, onSelect, stats = false }) {
     }
   }
   async function metros() {
-    if (!loaded || !state.transit || disposed || map.getZoom() < 5) return;
+    if (
+      !loaded ||
+      !state.transit ||
+      disposed ||
+      flightView ||
+      map.getZoom() < 5
+    )
+      return;
     const token = ++metroRevision;
     try {
       const index = await metroIndex;
@@ -794,6 +956,10 @@ function mount(root, { places, world, onSelect, stats = false }) {
     }
   }
   function reset() {
+    if (flightView) {
+      focusFlight(null);
+      return;
+    }
     map.flyTo({
       center: state.scope === "china" ? [104, 35] : [105, 25],
       zoom: state.scope === "china" ? 2.5 : 1.5,
@@ -885,6 +1051,225 @@ function mount(root, { places, world, onSelect, stats = false }) {
       essential: false,
     });
   }
+  function styleFlights() {
+    if (!loaded || !flightView) return;
+    const light = state.basemap === "normal",
+      data = flightView.data,
+      destination = flightView.destination;
+    const domestic = data.mode === "domestic";
+    const ink = light
+      ? domestic
+        ? "#246b77"
+        : "#4d588b"
+      : domestic
+        ? "#a5ddd2"
+        : "#c7cdf7";
+    const accent = light ? "#ab501d" : "#ffdb97";
+    map.setPaintProperty("flight-routes", "line-color", ink);
+    map.setPaintProperty(
+      "flight-routes",
+      "line-opacity",
+      destination
+        ? 0.12
+        : Math.max(
+            0.28,
+            Math.min(0.65, 4.4 / Math.sqrt(data.routes.features.length || 1)),
+          ),
+    );
+    map.setPaintProperty(
+      "flight-airports",
+      "circle-color",
+      light ? "#fffdf5" : "#dbeef2",
+    );
+    map.setPaintProperty(
+      "flight-airports",
+      "circle-stroke-color",
+      light ? ink : "#263b48",
+    );
+    map.setPaintProperty(
+      "flight-airports",
+      "circle-opacity",
+      destination ? 0.34 : 0.95,
+    );
+    map.setPaintProperty(
+      "flight-airports",
+      "circle-stroke-opacity",
+      destination ? 0.25 : 0.9,
+    );
+    map.setPaintProperty(
+      "flight-airport-labels",
+      "text-color",
+      light ? "#304f62" : "#ecf4f7",
+    );
+    map.setPaintProperty(
+      "flight-airport-labels",
+      "text-halo-color",
+      light ? "#fffcf7" : "#122632",
+    );
+    map.setLayoutProperty(
+      "flight-airport-labels",
+      "visibility",
+      destination ? "none" : "visible",
+    );
+    map.setPaintProperty("flight-focus-line", "line-color", accent);
+    map.setPaintProperty("flight-endpoint", "circle-stroke-color", accent);
+    for (const id of ["flight-focus-line", "flight-focus-glow"])
+      map.setFilter(id, ["==", ["get", "to"], destination || ""]);
+    for (const id of ["flight-endpoint", "flight-endpoint-label"])
+      map.setFilter(id, ["==", ["get", "code"], destination || ""]);
+  }
+  function frameFlights() {
+    const { data, center, destination } = flightView;
+    const selected =
+      destination &&
+      data.routes.features.find((route) => route.properties.to === destination);
+    const coords = selected
+      ? selected.geometry.coordinates.flat()
+      : data.airports.features.map((airport) => airport.geometry.coordinates);
+    const home = data.origins.features[0]?.geometry.coordinates || center;
+    // Unwrap around the departure meridian to fit Pacific networks without jumping to Europe.
+    const wrap = (lon) => ((lon + 540) % 360) - 180;
+    const xs = [
+      home[0],
+      ...coords.map(([lon]) => home[0] + wrap(lon - home[0])),
+    ];
+    const ys = [home[1], ...coords.map(([, lat]) => lat)];
+    const west = Math.min(...xs),
+      east = Math.max(...xs),
+      south = Math.min(...ys),
+      north = Math.max(...ys);
+    const padding = {
+      top: Math.min(145, Math.round(root.clientHeight * 0.18)),
+      bottom: Math.min(185, Math.round(root.clientHeight * 0.22)),
+      left: 25,
+      right: 25,
+    };
+    const width = Math.max(90, root.clientWidth - 50),
+      height = Math.max(90, root.clientHeight - padding.top - padding.bottom);
+    let target;
+    if (east - west > 150 && !selected) {
+      target = {
+        center: home,
+        zoom: Math.max(
+          0.2,
+          Math.min(2.4, Math.log2(Math.min(width, height) / 160)),
+        ),
+      };
+    } else {
+      const mercY = (lat) =>
+        Math.log(
+          Math.tan(
+            Math.PI / 4 + (Math.max(-83, Math.min(83, lat)) * Math.PI) / 360,
+          ),
+        );
+      const top = mercY(north),
+        bottom = mercY(south);
+      const zx = Math.log2(
+        width / (512 * Math.max(0.001, (east - west) / 360)),
+      );
+      const zy = Math.log2(
+        height / (512 * Math.max(0.001, (top - bottom) / (2 * Math.PI))),
+      );
+      target = {
+        center: [
+          wrap((east + west) / 2),
+          ((2 * Math.atan(Math.exp((top + bottom) / 2)) - Math.PI / 2) * 180) /
+            Math.PI,
+        ],
+        zoom: Math.min(
+          selected ? 8 : 6,
+          Math.max(0.55, Math.min(zx, zy) - 0.15),
+        ),
+      };
+      if (!coords.length) target = { center: home, zoom: 4 };
+    }
+    map.flyTo({
+      ...target,
+      padding,
+      retainPadding: false,
+      pitch: 0,
+      bearing: 0,
+      duration: reduced() ? 0 : 760,
+    });
+  }
+  function focusFlight(code) {
+    if (!flightView || !loaded) return;
+    const route =
+      code &&
+      flightView.data.routes.features.find((f) => f.properties.to === code);
+    flightView.destination = route ? code : null;
+    const planes = [];
+    if (route) {
+      const path = route.geometry.coordinates.flat(),
+        half = Math.floor(path.length / 2);
+      const current = path[half],
+        next = path[Math.min(path.length - 1, half + 1)];
+      const rad = Math.PI / 180,
+        dl = (next[0] - current[0]) * rad,
+        lat = current[1] * rad,
+        lat2 = next[1] * rad;
+      const bearing =
+        Math.atan2(
+          Math.sin(dl) * Math.cos(lat2),
+          Math.cos(lat) * Math.sin(lat2) -
+            Math.sin(lat) * Math.cos(lat2) * Math.cos(dl),
+        ) / rad;
+      planes.push(
+        feature({ type: "Point", coordinates: current }, { bearing }),
+      );
+    }
+    map.getSource("flightPlane").setData(collection(planes));
+    styleFlights();
+    frameFlights();
+  }
+  function showFlights(data, center, options = {}) {
+    flightView = {
+      data,
+      center,
+      onDestination: options.onDestination,
+      destination: null,
+    };
+    if (!loaded) return;
+    map.getSource("flights").setData(data.routes);
+    map.getSource("airports").setData(data.airports);
+    map.getSource("flightHubs").setData(data.origins);
+    map.getSource("flightPlane").setData(empty());
+    render();
+    styleFlights();
+    frameFlights();
+  }
+  function clearFlights() {
+    if (!flightView) return;
+    flightView = null;
+    if (!loaded) return;
+    for (const id of ["flights", "airports", "flightHubs", "flightPlane"])
+      map.getSource(id).setData(empty());
+    render();
+    metros();
+  }
+  function hitFlight(point) {
+    const radius = 10;
+    const hits = map.queryRenderedFeatures(
+      [
+        [point.x - radius, point.y - radius],
+        [point.x + radius, point.y + radius],
+      ],
+      {
+        layers: ["flight-airports", "flight-airport-labels", "flight-endpoint"],
+      },
+    );
+    if (!hits.length) return null;
+    // Nearby points often overlap at world scale. Pick the nearest screen coordinate.
+    return hits
+      .map((hit) => {
+        const p = map.project(hit.geometry.coordinates);
+        return {
+          code: hit.properties.code,
+          distance: Math.hypot(p.x - point.x, p.y - point.y),
+        };
+      })
+      .sort((a, b) => a.distance - b.distance)[0].code;
+  }
   map.on("load", () => {
     loaded = true;
     const flagCanvas = document.createElement("canvas");
@@ -911,7 +1296,26 @@ function mount(root, { places, world, onSelect, stats = false }) {
         pixelRatio: 2,
       });
     }
-    render();
+    const plane = document.createElement("canvas");
+    plane.width = plane.height = 48;
+    const ctx = plane.getContext("2d");
+    const silhouette = new Path2D(
+      "M24 3 Q26 4 26.5 10 L27 18 L42 28 L42 31 L27 26 L26 36 L32 41 L32 43 L24 40 L16 43 L16 41 L22 36 L21 26 L6 31 L6 28 L21 18 L21.5 10 Q22 4 24 3 Z",
+    );
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#182b35";
+    ctx.fillStyle = "#fff4d7";
+    ctx.stroke(silhouette);
+    ctx.fill(silhouette);
+    map.addImage("flight-plane-mark", ctx.getImageData(0, 0, 48, 48), {
+      pixelRatio: 2,
+    });
+    if (flightView)
+      showFlights(flightView.data, flightView.center, {
+        onDestination: flightView.onDestination,
+      });
+    else render();
     refine();
     metros();
   });
@@ -921,6 +1325,14 @@ function mount(root, { places, world, onSelect, stats = false }) {
     metros();
   });
   map.on("click", (e) => {
+    if (flightView) {
+      const code = hitFlight(e.point);
+      if (code) {
+        focusFlight(code);
+        flightView.onDestination?.(code);
+      }
+      return;
+    }
     const hits = map.queryRenderedFeatures(e.point, {
       layers: ["destination-dots", "destination-names", "area-hit"],
     });
@@ -931,6 +1343,10 @@ function mount(root, { places, world, onSelect, stats = false }) {
   });
   map.on("mousemove", (e) => {
     if (map.isMoving()) return;
+    if (flightView) {
+      map.getCanvas().style.cursor = hitFlight(e.point) ? "pointer" : "";
+      return;
+    }
     map.getCanvas().style.cursor = map.queryRenderedFeatures(e.point, {
       layers: ["destination-dots", "area-hit"],
     }).length
@@ -948,22 +1364,9 @@ function mount(root, { places, world, onSelect, stats = false }) {
     },
     focus,
     reset,
-    showFlights(data, center) {
-      map.getSource("flights").setData(data.routes);
-      map.getSource("airports").setData(data.airports);
-      map.flyTo({
-        center,
-        zoom: 1.4,
-        padding: 0,
-        bearing: 0,
-        pitch: 0,
-        duration: 1000,
-      });
-    },
-    clearFlights() {
-      map.getSource("flights")?.setData(empty());
-      map.getSource("airports")?.setData(empty());
-    },
+    showFlights,
+    focusFlight,
+    clearFlights,
     zoom(k) {
       map.zoomTo(map.getZoom() + Math.log2(k), { duration: 300 });
     },

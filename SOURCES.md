@@ -63,4 +63,6 @@ travel-tips.json 包含 148 条目的地提示。中文维基导游的改写内�
 
 铁路低缩放概览来自 [Natural Earth 1:10m Railroads](https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_10m_railroads.geojson)，公有领域数据。应用简化为概览线，放大时渐隐并由 OpenStreetMap 矢量铁路接替。铁路与地铁均从缩放级别 5 开始显示；铁路统一金色实线，不代表班次或运营状态。
 
-flight-network.json 取自 [AirportMiles 公开航线资料](https://airportmiles.com/api)，资料快照日期 2026-11-04，保留 20,767 条有客运记录的机场连接与 4,031 个机场，仅显示航线，不包含票价。原资料由美国 DOT、Eurostat 及各国公开运输统计汇集；国家、年份和机场覆盖不完整，历史运输记录不保证当前在营，也不是完整实时航班时刻表。数据文件保留 sources 与 licenseNote 原始署名、来源及许可说明；各路线保留统计期间和来源。机场按城市群或邻近机场匹配并在页面列明代码，路线连接按大圆弧绘制。
+2026-11-27 的航线快照采用 [WhatFliesWhere 航线明细](https://whatflieswhere.com/data/routes) 与[机场资料](https://whatflieswhere.com/data)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。应用精简字段、配对都市机场、翻译部分城市名，并按出发方向绘制大圆航线。机场所属都市代码补自 [AirportMiles](https://airportmiles.com/downloads/airports.json)（CC0）。航线含已公布、计划开航或恢复的班次。季节间歇、尚待核验的班次及部分机场连接可能缺失。地图与统计仅采用有明确两端机场的路线，个别机场资料页的汇总数会略高。国内与国际及地区按两端机场所在航空市场划分。中国内地往返港澳台归入「国际及地区」。
+
+站内阅读资料依据目录既有地点介绍与中文维基导游旅行目的地文章整理、节选和改写。place-reading.json 保留文章修订编号，阅读卡片「资料来源」可核对相应修订，维基导游内容及改写遵循 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。地名显示使用简体中文及大陆常用简称，数据记录仍以原地点编号关联。
