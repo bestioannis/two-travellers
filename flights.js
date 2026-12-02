@@ -240,7 +240,9 @@ export async function routesForCity(place, places) {
     from = new Set(codes);
   const labels = catalogCityNames(places);
   const origins = codes.map((code) =>
-    point(code, place.name, airports[code].slice(3, 5)),
+    point(code, place.name, airports[code].slice(3, 5), {
+      airportName: airports[code][0],
+    }),
   );
   const routes = [],
     destinations = new Map(),
@@ -300,7 +302,12 @@ export async function routesForCity(place, places) {
     routes: collection(routes),
     origins: collection(origins),
     airports: collection(
-      rows.map((r) => point(r.code, r.city, [r.lon, r.lat], { mode: r.mode })),
+      rows.map((r) =>
+        point(r.code, r.city, [r.lon, r.lat], {
+          mode: r.mode,
+          airportName: r.name,
+        }),
+      ),
     ),
   };
 }

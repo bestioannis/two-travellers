@@ -1,5 +1,16 @@
 import { selectFlightRoutes } from "./flights.js";
 
+// The schedule supplies airport names and served cities even where no Chinese city label is available.
+export function airportLabel(point) {
+  const { name, airportName, code } = point.properties;
+  return (
+    [...new Set([name, airportName].filter(Boolean))].join(" · ") +
+    "（" +
+    code +
+    "）"
+  );
+}
+
 export function createFlightPanel(root, getMap, onClose) {
   const find = (selector) => root.querySelector(selector);
   const controls = [...root.querySelectorAll("[data-flight-mode]")];
@@ -7,16 +18,28 @@ export function createFlightPanel(root, getMap, onClose) {
     list = find(".flight-list"),
     summary = find("summary");
   const focus = find(".flight-focus");
-  let place, data, group;
+  let place, data, group, originByCode;
   function selectDestination(code, moveMap = true) {
     const row = group?.rows.find((row) => row.code === code);
     if (moveMap) getMap()?.focusFlight(row?.code || null);
     focus.hidden = !row;
     if (!row) return;
     find(".flight-itinerary").textContent =
-      row.from.join(" / ") + " → " + row.code;
+      place.name.replace(/市$/, "") + " → " + row.city;
     find(".flight-distance").textContent =
-      row.city + " · " + row.distanceKm.toLocaleString("zh-CN") + " 公里";
+      row.from
+        .map(
+          (code) =>
+            originByCode.get(code)?.properties.airportName || place.name,
+        )
+        .join(" / ") +
+      " → " +
+      row.name +
+      "（" +
+      row.code +
+      "） · 约 " +
+      row.distanceKm.toLocaleString("zh-CN") +
+      " 公里";
     details.open = false;
   }
   function chooseMode(mode) {
@@ -35,7 +58,12 @@ export function createFlightPanel(root, getMap, onClose) {
         code = document.createElement("b");
       button.type = "button";
       button.dataset.airport = row.code;
-      city.textContent = row.city;
+      city.className = "airport-label";
+      const cityName = document.createElement("strong"),
+        airportName = document.createElement("small");
+      cityName.textContent = row.city;
+      airportName.textContent = row.name;
+      city.append(cityName, airportName);
       code.textContent = row.code;
       button.append(city, code);
       list.append(button);
@@ -58,10 +86,21 @@ export function createFlightPanel(root, getMap, onClose) {
       find(".flight-meta").open = false;
       place = p;
       data = network;
+      originByCode = new Map(
+        data.origins.features.map((point) => [point.properties.code, point]),
+      );
       root.hidden = false;
       find(".flight-origin").textContent = p.name.replace(/市$/, "") + "出发";
       find(".flight-codes").textContent =
-        network.codes.join(" / ") || "暂无匹配机场";
+        network.origins.features
+          .map(
+            (point) =>
+              (point.properties.airportName || point.properties.name) +
+              "（" +
+              point.properties.code +
+              "）",
+          )
+          .join(" / ") || "暂无匹配机场";
       for (const button of controls)
         button.querySelector("b").textContent =
           network.counts[button.dataset.flightMode];

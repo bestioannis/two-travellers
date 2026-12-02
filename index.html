@@ -16,7 +16,8 @@
     <link rel="icon" href="assets/icon-192.png" />
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
     <link rel="stylesheet" href="style.css" />
-    <link rel="stylesheet" href="map.css" />
+    <link rel="stylesheet" href="travel-ui.css" />
+    <link rel="stylesheet" href="trip-editor.css" />
     <link rel="stylesheet" href="maplibre-gl.css" />
   </head>
   <body data-view="map">
@@ -150,9 +151,25 @@
         </div>
       </section>
       <section id="journal-page" hidden>
-        <div class="filters">
-          <button data-filter="visited">去过的地方</button
-          ><button data-filter="wish">旅行心愿单</button>
+        <div class="journal-tools">
+          <div class="filters" aria-label="手记类型">
+            <button data-filter="timeline">时间轴</button
+            ><button data-filter="wish">心愿单</button
+            ><button data-filter="unwritten">待写手记</button>
+          </div>
+          <div class="journal-search">
+            <input
+              id="journal-query"
+              type="search"
+              placeholder="搜索地点、日期或手记内容"
+              aria-label="搜索手记全文"
+            /><select id="journal-member" aria-label="按旅行者查找手记">
+              <option value="all">全部旅行者</option>
+              <option value="a">旅行者 A</option>
+              <option value="b">旅行者 B</option>
+              <option value="legacy">旧版记录</option>
+            </select>
+          </div>
         </div>
         <div id="journal"></div>
       </section>
@@ -177,6 +194,11 @@
           <div class="legend">
             <span><em class="dot visited"></em>去过</span
             ><span><em class="dot wish"></em>想去</span
+            ><select id="stat-member" aria-label="足迹地图旅行者">
+              <option value="all">两人全部</option>
+              <option value="a">旅行者 A</option>
+              <option value="b">旅行者 B</option>
+              <option value="legacy">旧版记录</option></select
             ><select id="stat-filter" aria-label="筛选地图上的记录">
               <option value="all">全部记录</option>
               <option value="visited">只看去过</option>

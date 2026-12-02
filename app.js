@@ -1,5 +1,13 @@
+import { mountTripEditor } from "./trip-editor.js";
+import {
+  catalogCoverage,
+  journalRows,
+  renderJournal,
+  renderStatistics,
+} from "./journal-stats.js";
+import { combineCatalog, markedPlaces } from "./catalog.js";
 import { knownAirportCodes, routesForCity } from "./flights.js";
-import { createFlightPanel } from "./flight-panel.js";
+import { airportLabel, createFlightPanel } from "./flight-panel.js";
 import { localizePlaces, loadReading, guideSections } from "./places-guide.js";
 const $ = (id) => document.getElementById(id);
 const paths = {
@@ -66,7 +74,15 @@ let places = [],
   byId = new Map(),
   controller,
   statsController,
-  worldShapes,
+  catalog,
+  aliases = {},
+  editor,
+  accountEmail,
+  savedMapView,
+  savedStatsView,
+  statsMapKey,
+  statsMapRevision = 0,
+  statsTextRevision = -1,
   statsScope = "world",
   scope = "world",
   transit = true,
@@ -75,7 +91,7 @@ let places = [],
   flightRequest = 0,
   layer = "country",
   selected = "",
-  filter = "visited",
+  filter = "timeline",
   page = "map";
 const S = window.TravelStore;
 let msgTimer;
@@ -146,7 +162,8 @@ function mapUpdate() {
     transit,
     railway,
     basemap,
-    records: S.records(),
+    records: mapRecords(),
+    recordsVersion: S.revision(),
     selected,
   });
 }
@@ -250,35 +267,89 @@ function countryLabel(place) {
   );
   return flag + " " + place.country;
 }
-function refreshStatsMap(records) {
-  if (!worldShapes) return;
-  if (!statsController)
-    statsController = TravelMap.mount($("stats-atlas"), {
+function profiles() {
+  return { a: S.records("a"), b: S.records("b"), legacy: S.records("legacy") };
+}
+let cachedMapRevision = -1,
+  cachedMapMarks;
+function mapRecords() {
+  if (cachedMapRevision !== S.revision()) {
+    cachedMapMarks = markedPlaces(profiles(), aliases);
+    cachedMapRevision = S.revision();
+  }
+  return cachedMapMarks;
+}
+const mapErrors = new Set();
+function openMap(id, options) {
+  if (mapErrors.has(id)) return null;
+  try {
+    return TravelMap.mount($(id), options);
+  } catch (err) {
+    mapErrors.add(id);
+    const root = $(id);
+    root.textContent = "地图暂时未能启动，仍可搜索地点和记录手记。";
+    const retry = document.createElement("button");
+    retry.textContent = "重新打开地图";
+    retry.className = "action";
+    retry.onclick = () => {
+      mapErrors.delete(id);
+      refresh();
+    };
+    root.append(retry);
+    console.warn("Map could not be mounted", err.message);
+    return null;
+  }
+}
+function syncMapLifecycle() {
+  if (page !== "map" && controller) {
+    savedMapView = controller.getView();
+    controller.destroy();
+    controller = null;
+  }
+  if (page !== "stats" && statsController) {
+    savedStatsView = statsController.getView();
+    statsController.destroy();
+    statsController = null;
+    statsMapKey = undefined;
+  }
+  if (page === "map" && !controller)
+    controller = openMap("atlas", {
       places,
-      world: worldShapes,
+      view: savedMapView,
+      onSelect: (id) => showPlace(id),
+    });
+  if (page === "stats" && !statsController)
+    statsController = openMap("stats-atlas", {
+      places,
+      view: savedStatsView,
       stats: true,
       onSelect: (id) => showPlace(id),
     });
-  const selection = $("stat-filter").value;
+}
+function refreshStatsMap() {
+  if (!statsController) return;
+  const selection = $("stat-filter").value,
+    actor = $("stat-member").value;
+  const key = [S.revision(), statsScope, actor, selection].join("|");
+  if (key === statsMapKey) return;
+  statsMapKey = key;
+  const marks = markedPlaces(profiles(), aliases, actor, selection);
   const matching = Object.fromEntries(
-    Object.entries(records).filter(
-      ([id, r]) =>
-        byId.has(id) &&
-        (selection === "all" || r.status === selection) &&
-        (statsScope === "world" || byId.get(id).country === "中国"),
+    Object.entries(marks).filter(
+      ([id]) =>
+        catalog.byId.has(id) &&
+        (statsScope === "world" || catalog.byId.get(id).country === "中国"),
     ),
   );
   statsController.update({
     scope: statsScope,
     layer: "records",
     records: matching,
+    recordsVersion: ++statsMapRevision,
     selected: "",
   });
-  const empty = !Object.keys(matching).length;
-  $("stat-empty").hidden = !empty;
-  $("stat-empty").textContent = empty
-    ? "当前范围还没有符合条件的标记。去旅行地图记下一站吧。"
-    : "";
+  $("stat-empty").hidden = !!Object.keys(matching).length;
+  $("stat-empty").textContent = "当前范围还没有符合筛选条件的标记。";
   document
     .querySelectorAll("[data-stat-scope]")
     .forEach((b) =>
@@ -289,92 +360,56 @@ document.querySelectorAll("[data-stat-scope]").forEach(
   (b) =>
     (b.onclick = () => {
       statsScope = b.dataset.statScope;
-      refreshStatsMap(S.records());
+      refreshStatsMap();
     }),
 );
-$("stat-filter").onchange = () => refreshStatsMap(S.records());
+$("stat-filter").onchange = $("stat-member").onchange = refreshStatsMap;
 $("stats-plus").onclick = () => statsController?.zoom(1.55);
 $("stats-minus").onclick = () => statsController?.zoom(1 / 1.55);
 $("stats-reset").onclick = () => statsController?.reset();
 function refresh() {
-  const records = S.records(),
-    items = Object.entries(records).filter(([id]) => byId.has(id)),
-    visited = items.filter(([, r]) => r.status === "visited"),
-    wish = items.filter(([, r]) => r.status === "wish");
-
+  if (!catalog) return;
+  syncMapLifecycle();
   if (page === "map") mapUpdate();
   if (page === "journal") {
-    document
-      .querySelectorAll("[data-filter]")
-      .forEach((b) =>
-        b.classList.toggle("active", b.dataset.filter === filter),
-      );
-    const rows = (filter === "visited" ? visited : wish).sort(
-      (a, b) =>
-        b[1].date.localeCompare(a[1].date) ||
-        byId.get(a[0]).name.localeCompare(byId.get(b[0]).name, "zh"),
+    document.querySelectorAll("[data-filter]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.filter === filter);
+      b.setAttribute("aria-pressed", b.dataset.filter === filter);
+    });
+    const query = $("journal-query").value,
+      member = $("journal-member").value;
+    const rows = journalRows(profiles(), byId, filter, member, query);
+    $("journal").innerHTML = renderJournal(
+      rows,
+      filter,
+      esc,
+      query.trim() || member !== "all",
     );
-    $("journal").innerHTML =
-      rows.map(([id, r]) => entry(byId.get(id), r)).join("") ||
-      '<div class="box empty">' +
-        (filter === "visited"
-          ? "你的第一篇旅行手记，从地图上的一个地点开始。"
-          : "在地图上选一个想一起去的地方吧。") +
-        ' <a href="#map">打开地图 ↗</a></div>';
   }
   if (page === "stats") {
-    const counts = Object.keys(types).map((k) => [
-      types[k],
-      visited.filter(([id]) => byId.get(id).type === k).length,
-    ]);
-    const countries = new Set(
-      visited.map(([id]) => byId.get(id).countryCode || byId.get(id).country),
-    );
-    $("stats").innerHTML =
-      '<div class="stats-grid">' +
-      [
-        [visited.length, "去过的地点"],
-        [wish.length, "想去的地点"],
-        [countries.size, "到访国家及地区"],
-      ]
-        .map(
-          ([n, t]) =>
-            '<div class="box"><strong class="stat-number">' +
-            n +
-            "</strong>" +
-            t +
-            "</div>",
-        )
-        .join("") +
-      "</div>";
-    refreshStatsMap(records);
-    $("stats-breakdown").innerHTML =
-      '<section class="box"><h2>足迹分布</h2>' +
-      counts
-        .map(
-          ([t, n]) =>
-            '<div class="bar-row"><span>' +
-            t +
-            '</span><div><em style="width:' +
-            (100 * n) / Math.max(1, ...counts.map((r) => r[1])) +
-            '%"></em></div><b>' +
-            n +
-            "</b></div>",
-        )
-        .join("") +
-      "</section>";
+    if (statsTextRevision !== S.revision()) {
+      const stats = renderStatistics(
+        catalog,
+        mapRecords(),
+        profiles(),
+        esc,
+        aliases,
+      );
+      $("stats").innerHTML = stats.summary;
+      $("stats-breakdown").innerHTML = stats.details;
+      statsTextRevision = S.revision();
+    }
+    refreshStatsMap();
   }
 }
 window.addEventListener("travelstore:change", () => {
   refresh();
-  if ($("sheet").open && $("place-body") && byId.has(selected))
-    updateStatusButtons(selected);
-  if (
-    $("sheet").open &&
-    $("dialog-label").textContent === "SHARED PASSPORT" &&
-    !$("loginForm")
-  )
-    account();
+  if (!$("sheet").open) return;
+  if ($("trip-editor")) editor?.refresh();
+  if ($("account-msg")) {
+    if (S.state().email !== accountEmail) account();
+    else updateSyncStatus();
+  }
 });
 document.querySelectorAll("[data-filter]").forEach(
   (b) =>
@@ -383,51 +418,10 @@ document.querySelectorAll("[data-filter]").forEach(
       refresh();
     }),
 );
-const statusLabel = { visited: "去过", wish: "想去" };
-function sameRecord(a, b) {
-  if (!a || !b) return a === b;
-  return a.status === b.status && a.date === b.date && a.note === b.note;
-}
-async function changeMark(id, next) {
-  const previous = S.records()[id] || null;
-  await S.save(id, next);
-  const name = byId.get(id).name;
-  notify(
-    name +
-      (next
-        ? " · 已保存到" +
-          (next.status === "visited" ? "足迹手记" : "旅行心愿单")
-        : " · 已取消标记"),
-    async () => {
-      if (!sameRecord(S.records()[id] || null, next))
-        return notify("记录已有新修改");
-      await S.save(id, previous);
-      if ($("sheet").open && selected === id && $("note")) {
-        $("note").value = previous?.note || "";
-        $("trip-date").value = previous?.date || "";
-      }
-      notify("已撤销");
-    },
-  );
-}
-function chooseOnMap(id) {
-  showPlace(id);
-}
-function updateStatusButtons(id) {
-  const current = S.records()[id];
-  $("record-state").textContent = current
-    ? "已加入" + (current.status === "wish" ? "旅行心愿单" : "足迹手记")
-    : "我的旅行标记";
-  for (const key of ["visited", "wish"]) {
-    $(key).setAttribute("aria-pressed", current?.status === key);
-  }
-  $("remove").hidden = !current;
-  $("save").hidden = !current;
-  $("note-hint").hidden = !!current;
-}
+$("journal-query").oninput = $("journal-member").onchange = refresh;
 function countryJournal(p) {
   if (p.type !== "country") return "";
-  const records = Object.entries(S.records()).filter(([id]) => {
+  const records = Object.entries(mapRecords()).filter(([id]) => {
     const child = byId.get(id);
     return (
       child && child.type !== "country" && child.countryCode === p.countryCode
@@ -450,7 +444,8 @@ function countryJournal(p) {
     "</section>"
   );
 }
-function showPlace(id, fly = false, moveCamera = true) {
+function showPlace(sourceId, fly = false, moveCamera = true, author, visit) {
+  const id = aliases[sourceId] || sourceId;
   const p = byId.get(id);
   if (!p) return;
   closeFlights();
@@ -464,27 +459,42 @@ function showPlace(id, fly = false, moveCamera = true) {
     navigate();
   } else mapUpdate();
   if (moveCamera) controller?.focus(id);
-  const record = S.records()[id];
   const canFly =
     p.tourist ||
     p.type === "city" ||
     p.type === "prefecture" ||
     !!knownAirportCodes(p).length;
   const title = types[p.tourist ? "city" : p.type] + "  /  " + countryLabel(p);
+  editor?.destroy();
   showSheet(title, true);
+  const saved = S.records();
+  const versions = [
+    id,
+    ...Object.keys(aliases).filter((key) => aliases[key] === id),
+  ].filter((key) => saved[key]);
+  const entryId =
+    sourceId !== id || saved[id] || author ? sourceId : versions[0] || id;
   $("detail").innerHTML =
     '<div id="place-body"><h2>' +
     esc(p.name) +
     "</h2>" +
-    '<div class="mark-header"><span id="record-state" aria-live="polite"></span><button type="button" id="remove" class="unmark" hidden>取消标记</button></div>' +
-    '<div class="quick-status actions" role="group" aria-label="旅行标记">' +
-    btn("visited", "✓ 去过") +
-    btn("wish", "♡ 想去") +
-    "</div>" +
-    '<div id="remove-prompt" hidden><p>取消后，这条记录的日期和手记也会移除。</p>' +
-    btn("confirm-remove", "移除这条记录") +
-    btn("keep-record", "保留记录") +
-    "</div>" +
+    (versions.length > 1
+      ? '<div class="merged-marks"><span>这个景点合并前的记录</span>' +
+        versions
+          .map(
+            (key, i) =>
+              '<button data-source-id="' +
+              esc(key) +
+              '" aria-pressed="' +
+              (key === entryId) +
+              '">记录 ' +
+              (i + 1) +
+              "</button>",
+          )
+          .join("") +
+        "</div>"
+      : "") +
+    '<section id="trip-editor"></section>' +
     (canFly
       ? '<section class="route-entry"><div class="route-entry-head"><b>直飞航线</b><span id="route-count" role="status">读取时刻表…</span></div><div class="route-buttons"><button type="button" data-open-routes="domestic" disabled>国内</button><button type="button" data-open-routes="international" disabled>国际及地区</button></div></section>'
       : "") +
@@ -492,73 +502,24 @@ function showPlace(id, fly = false, moveCamera = true) {
     btn("read-geo", "地理与历史") +
     btn("read-travel", "旅行指南") +
     "</div>" +
-    '<details class="edit-trip"><summary>日期和手记</summary><label for="trip-date">旅行日期</label><input type="date" id="trip-date"><label for="note">旅行手记</label><textarea rows="3" maxlength="10000" id="note"></textarea><p id="note-hint">点「去过」或「想去」保存日期和手记。</p>' +
-    btn("save", "保存手记", "primary") +
-    "</details>" +
     countryJournal(p) +
-    (p.type === "country" ? "" : btn("street-view", "放大查看周边")) +
     '</div><div id="place-reader" hidden><button type="button" class="reader-back">‹ 返回地点</button><article></article></div>';
   $("sheet").scrollTop = 0;
-  $("note").value = record?.note || "";
-  $("trip-date").value = record?.date || "";
-  updateStatusButtons(id);
-
-  for (const key of ["visited", "wish", "save"]) {
-    $(key).onclick = async () => {
-      const status = key === "save" ? S.records()[id]?.status : key;
-      if (!status) return;
-      try {
-        $("remove-prompt").hidden = true;
-        await changeMark(id, {
-          status,
-          note: $("note").value,
-          date: $("trip-date").value,
-        });
-      } catch (e) {
-        handle(e);
-      }
-    };
-  }
-  async function remove() {
-    try {
-      await changeMark(id, null);
-      if (selected !== id || !$("note")) return;
-      $("note").value = $("trip-date").value = "";
-      $("remove-prompt").hidden = true;
-    } catch (e) {
-      handle(e);
-    }
-  }
-  $("remove").onclick = () => {
-    const latest = S.records()[id];
-    if (
-      latest?.note ||
-      latest?.date ||
-      $("note").value ||
-      $("trip-date").value
-    ) {
-      $("remove-prompt").hidden = false;
-      $("keep-record").focus({ preventScroll: true });
-    } else remove();
-  };
-  $("confirm-remove").onclick = remove;
-  $("keep-record").onclick = () => {
-    $("remove-prompt").hidden = true;
-    $("remove").focus();
-  };
+  editor = mountTripEditor($("trip-editor"), {
+    placeId: entryId,
+    store: S,
+    initialMember: author,
+    initialVisit: visit,
+    notify,
+  });
+  $("detail")
+    .querySelectorAll("[data-source-id]")
+    .forEach(
+      (b) => (b.onclick = () => showPlace(b.dataset.sourceId, false, false)),
+    );
   if (canFly) prepareRoutes(p);
   for (const key of ["geo", "travel"])
     $("read-" + key).onclick = () => showReading(p, key, title);
-  if ($("street-view"))
-    $("street-view").onclick = () => {
-      $("sheet").close();
-      location.hash = "map";
-      scope = p.country === "中国" ? "china" : "world";
-      layer = p.tourist ? "city" : p.type;
-      layers();
-      navigate();
-      controller?.focus(id, { street: true });
-    };
 }
 async function prepareRoutes(place) {
   const token = ++flightRequest;
@@ -567,7 +528,8 @@ async function prepareRoutes(place) {
   try {
     const network = await routesForCity(place, places);
     if (token !== flightRequest || !count.isConnected) return;
-    count.textContent = network.codes.join(" / ") || "暂无匹配机场";
+    count.textContent =
+      network.origins.features.map(airportLabel).join(" / ") || "暂无匹配机场";
     for (const button of buttons) {
       const mode = button.dataset.openRoutes;
       button.disabled = !network.codes.length;
@@ -665,7 +627,14 @@ async function showReading(place, key, label) {
 }
 document.body.addEventListener("click", (e) => {
   const b = e.target.closest("[data-place]");
-  if (b) showPlace(b.dataset.place, true);
+  if (b)
+    showPlace(
+      b.dataset.place,
+      true,
+      true,
+      b.dataset.author,
+      b.hasAttribute("data-entry") ? b.dataset.entry || "main" : undefined,
+    );
   if (!e.target.closest(".search-wrap")) $("results").hidden = true;
 });
 function search() {
@@ -674,7 +643,7 @@ function search() {
     $("results").hidden = true;
     return;
   }
-  const saved = S.records();
+  const saved = mapRecords();
   const rows = places
     .filter(
       (p) =>
@@ -699,7 +668,11 @@ function search() {
             "</strong><small>" +
             esc(countryLabel(p)) +
             " · " +
-            types[p.tourist ? "city" : p.type] +
+            esc(
+              [types[p.tourist ? "city" : p.type], p.parent]
+                .filter(Boolean)
+                .join(" · "),
+            ) +
             "</small></button>",
         )
         .join("")
@@ -712,45 +685,49 @@ $("search").onkeydown = (e) => {
   if (e.key === "Escape") $("results").hidden = true;
   if (e.key === "Enter") $("results").querySelector("button")?.click();
 };
+function updateSyncStatus() {
+  const a = S.state(),
+    status = $("account-sync-status");
+  if (status)
+    status.textContent = a.syncing
+      ? "正在同步…"
+      : a.error ||
+        "待同步 " +
+          a.pending +
+          " 条" +
+          (a.lastSync
+            ? " · 最近同步 " + new Date(a.lastSync).toLocaleString("zh-CN")
+            : "");
+}
 function account() {
   const a = S.state();
-  showSheet("SHARED PASSPORT");
+  editor?.destroy();
+  editor = undefined;
+  accountEmail = a.email;
+  if (!$("sheet").open || !$("account-msg")) showSheet("SHARED PASSPORT");
   $("detail").innerHTML =
     "<h2>双人空间</h2><p>" +
     esc(a.email || "本机旅行护照") +
     "</p>" +
     (a.email
-      ? "<p>" +
-        esc(
-          a.syncing
-            ? "正在同步…"
-            : a.error ||
-                "待同步 " +
-                  a.pending +
-                  " 条" +
-                  (a.lastSync
-                    ? " · 最近同步 " +
-                      new Date(a.lastSync).toLocaleString("zh-CN")
-                    : ""),
-        ) +
-        '</p><div class="actions">' +
+      ? '<p id="account-sync-status" aria-live="polite"></p><div class="actions">' +
         btn("sync", "立即同步", "primary") +
         btn("logout", "退出账号") +
         "</div>"
       : a.configured
         ? '<form id="loginForm"><label for="email">邮箱</label><input id="email" required type="email" autocomplete="username"><label for="password">密码</label><input id="password" required type="password" autocomplete="current-password"><div class="actions"><button class="action primary">登录并同步</button></div></form>'
         : "<p>当前记录保存在这台设备。连接项目的 Supabase 后，两个人可用各自的账号登录，共享标记和手记。</p>") +
-    '<h3>个人数据存在哪里？</h3><p>用 iPhone 的 Safari 打开时，标记、日期和手记存在这台手机的 Safari「网站数据」里。关闭网页后仍会保留。要看占用空间，可到「设置 → App → Safari → 高级 → 网站数据」搜索 bestioannis.github.io。显示的大小包含离线地图和网页缓存。它们不会提交到 GitHub，也不会自动生成「文件」中的文档。清除网站数据可能删除记录，想留一份独立文件可点「导出备份」。街道底图按当前视野从 OpenFreeMap 加载公开图块。请求中只有地图区域，不包含手记、日期或标记状态。开通同步并登录后，记录也会保存在你们的 Supabase 数据库，仅两位获准成员可通过应用访问。GitHub 公开托管网页代码和地图资料。导出的备份由你保管。</p><h3>备份与恢复</h3><p>导出 JSON 可留存整本护照。导入会合并地点，相同地点使用备份中的记录。</p><div class="actions">' +
+    '<h3>个人数据存在哪里？</h3><p>用 iPhone 的 Safari 打开时，标记、日期和手记存在这台手机的 Safari「网站数据」里。关闭网页后仍会保留。要看占用空间，可到「设置 → App → Safari → 高级 → 网站数据」搜索 bestioannis.github.io。显示的大小包含离线地图和网页缓存。它们不会提交到 GitHub，也不会自动生成「文件」中的文档。清除网站数据可能删除记录，想留一份独立文件可点「导出备份」。街道底图按当前视野从 OpenFreeMap 加载公开图块。请求中只有地图区域，不包含手记、日期或标记状态。开通同步并登录后，记录也会保存在你们的 Supabase 数据库，仅两位获准成员可通过应用访问。GitHub 公开托管网页代码和地图资料。导出的备份由你保管。</p><h3>备份与恢复</h3><p>导出 JSON 可留存整本护照。导入会合并地点，相同旅行者和地点使用备份中的记录。旧版备份会保留在「旧版记录」中。</p><div class="actions">' +
     btn("export", "导出备份") +
     btn("import", "导入备份") +
     '</div><input type="file" accept=".json,application/json" id="file" hidden><p id="account-msg" role="status"></p><h3>装到 iPhone</h3><p>在 Safari 打开网站，点分享菜单，选择「添加到主屏幕」。</p><p><a href="SOURCES.md" target="_blank" rel="noopener">地图与目的地资料来源 ↗</a></p>';
+  updateSyncStatus();
   async function perform(fn) {
     try {
       await fn();
-      account();
-      $("account-msg").textContent = "操作完成";
+      if ($("account-msg")) $("account-msg").textContent = "操作完成";
     } catch (e) {
-      $("account-msg").textContent = e.message;
+      if ($("account-msg")) $("account-msg").textContent = e.message;
     }
   }
   if ($("loginForm"))
@@ -784,10 +761,10 @@ async function boot() {
   layers();
   navigate();
   try {
-    const [atlas, world, extra, tips, tourist] = await Promise.all(
+    const [atlas, localities, extra, tips, tourist] = await Promise.all(
       [
         "atlas.json",
-        "world.json",
+        "china-localities.json",
         "extra.json",
         "travel-tips.json",
         "tourist-cities.json",
@@ -797,7 +774,8 @@ async function boot() {
         return r.json();
       }),
     );
-    places = [...new Map([...atlas, ...extra].map((p) => [p.id, p])).values()];
+    aliases = localities.aliases;
+    places = combineCatalog(atlas, extra, localities);
     localizePlaces(places);
     const touristIds = new Set(tourist.cities);
     for (const p of places) p.tourist = touristIds.has(p.id);
@@ -812,7 +790,7 @@ async function boot() {
         p.tipSourceLabel = reviewed.sourceLabel;
       } else if ((frequencies.get(p.tip) || 0) > 30) p.tip = "";
     }
-    worldShapes = world;
+
     for (const p of places) {
       byId.set(p.id, p);
       p.lookup = [
@@ -829,11 +807,11 @@ async function boot() {
         .join(" ")
         .toLowerCase();
     }
-    controller = TravelMap.mount($("atlas"), {
-      places,
-      world,
-      onSelect: chooseOnMap,
-    });
+    for (const [oldId, canonical] of Object.entries(aliases)) {
+      const p = byId.get(canonical);
+      if (p) byId.set(oldId, { ...p, id: oldId, canonicalId: canonical });
+    }
+    catalog = catalogCoverage(places);
 
     $("loading").hidden = true;
     refresh();

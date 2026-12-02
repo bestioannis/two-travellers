@@ -1,0 +1,219 @@
+body[data-view="journal"] .title-line .search-wrap {
+  display: none;
+}
+.journal-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+.journal-tools .filters {
+  margin: 0;
+}
+.journal-search {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.journal-search input,
+.journal-search select,
+.legend select {
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffdf7;
+  color: #294c40;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 14px;
+}
+.journal-search input {
+  min-width: 0;
+  flex: 1;
+  width: 235px;
+}
+.timeline-year {
+  margin: 26px 0 10px;
+  font:
+    italic 30px Georgia,
+    serif;
+  color: var(--teal);
+}
+.timeline-entry {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  align-items: baseline;
+  text-align: left;
+  width: 100%;
+  gap: 14px;
+  border-bottom: 1px solid var(--line);
+  padding: 14px 10px;
+  background: transparent;
+}
+.timeline-entry:hover,
+.timeline-entry:focus-visible {
+  background: #e8eee4;
+}
+.timeline-entry time {
+  font:
+    15px Georgia,
+    serif;
+  color: var(--teal);
+  font-variant-numeric: tabular-nums;
+}
+.timeline-entry strong,
+.timeline-entry small,
+.note-excerpt {
+  display: block;
+}
+.timeline-entry small,
+.stat-caption,
+.coverage details {
+  color: #52695e;
+  font-size: 13px;
+}
+.note-excerpt {
+  margin-top: 6px;
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.coverage-meter {
+  margin: 0 0 15px;
+}
+.coverage-meter > div,
+.stat-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.coverage-meter strong {
+  font-size: 15px;
+}
+.coverage-meter span {
+  color: #53685d;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.coverage-meter b {
+  display: inline-block;
+  min-width: 4ch;
+  text-align: right;
+  color: var(--teal);
+}
+.coverage-meter progress {
+  width: 100%;
+  height: 7px;
+  border: 0;
+  border-radius: 8px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: #e1e7dd;
+  color: var(--teal);
+}
+.coverage-meter progress::-webkit-progress-bar {
+  background: #e1e7dd;
+  border-radius: 8px;
+}
+.coverage-meter progress::-webkit-progress-value {
+  background: var(--teal);
+  border-radius: 8px;
+}
+.coverage-meter progress::-moz-progress-bar {
+  background: var(--teal);
+  border-radius: 8px;
+}
+.coverage details summary {
+  cursor: pointer;
+}
+.pair-counts {
+  display: flex;
+  gap: 12px;
+  margin: 14px 0;
+}
+.pair-counts > div {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+}
+.pair-counts b {
+  font:
+    italic 32px Georgia,
+    serif;
+  color: var(--teal);
+}
+.pair-counts span,
+.stat-row {
+  font-size: 14px;
+}
+.stat-caption {
+  margin: 6px 0 0;
+}
+.stats-map-card .legend {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.stats-map-card #stat-filter {
+  margin-left: 0;
+}
+.merged-marks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 13px;
+}
+.merged-marks button {
+  padding: 5px 9px;
+  border-radius: 8px;
+}
+.merged-marks [aria-pressed="true"] {
+  background: var(--teal);
+  color: white;
+}
+.offline-map-note {
+  position: absolute;
+  z-index: 3;
+  left: 10px;
+  top: 135px;
+  max-width: min(310px, calc(100% - 20px));
+  background: #102830ed;
+  color: white;
+  padding: 7px 11px;
+  border-radius: 12px;
+  font:
+    13px/1.45 system-ui,
+    sans-serif;
+  box-shadow: 0 2px 8px #0003;
+}
+.offline-map-note button {
+  margin-left: 6px;
+  padding: 4px 8px;
+  background: #31525b;
+  color: white;
+  border-radius: 7px;
+}
+.stats-map-card .offline-map-note {
+  top: 8px;
+}
+@media (max-width: 620px) {
+  .journal-search {
+    width: 100%;
+  }
+  .journal-search input {
+    width: 120px;
+  }
+  .timeline-entry {
+    grid-template-columns: 53px 1fr;
+    gap: 8px;
+  }
+  .stats-map-card .legend select {
+    font-size: 12px;
+  }
+}

@@ -1,4 +1,11 @@
 import { mainlandMapLabel } from "./places-guide.js";
+import {
+  viewportBounds,
+  bufferBounds,
+  containsBounds,
+  intersectsBounds,
+  createCountyCache,
+} from "./county-map.js";
 import * as maplibregl from "./maplibre-gl.mjs";
 const collection = (features) => ({ type: "FeatureCollection", features });
 const feature = (geometry, properties = {}) => ({
@@ -9,15 +16,42 @@ const feature = (geometry, properties = {}) => ({
 const empty = () => collection([]);
 const detailed = new Map(),
   pending = new Map();
-const getJSON = (url) =>
-  fetch(url).then((r) => {
+const getJSON = (url, options) =>
+  fetch(url, options).then((r) => {
     if (!r.ok) throw Error(url);
     return r.json();
   });
-const detailIndex = getJSON("./detail/index.json");
-const metroIndex = getJSON("./metro-index.json");
+// Indexes are only needed when the map is zoomed into the relevant layer.
+const detailIndex = () => fetchDetailIndex("./detail/index.json");
+const metroIndex = () => fetchDetailIndex("./metro-index.json");
+const indexRequests = new Map();
+function fetchDetailIndex(url) {
+  if (!indexRequests.has(url)) {
+    indexRequests.set(
+      url,
+      getJSON(url).catch((error) => {
+        indexRequests.delete(url);
+        throw error;
+      }),
+    );
+  }
+  return indexRequests.get(url);
+}
+const streetTileJSON = "https://tiles.openfreemap.org/planet";
+// A local, valid TileJSON avoids waiting for an unreachable remote manifest on offline launch.
+const offlineTileJSON =
+  "data:application/json," +
+  encodeURIComponent(
+    JSON.stringify({
+      tilejson: "3.0.0",
+      tiles: ["data:application/x-protobuf;base64,"],
+      minzoom: 0,
+      maxzoom: 0,
+    }),
+  );
 const normalLayers = await getJSON("./normal-style.json");
-const font = ["Noto Sans Regular"];
+// MapLibre 6 rasterizes all glyphs locally when a style omits the glyph URL.
+const font = ["system-ui", "PingFang SC", "Noto Sans CJK SC", "sans-serif"];
 // The existing atlas stores actual coordinates as longitude+180, 90-latitude.
 function geometry(path) {
   const rings = (path?.match(/M[^M]+/g) || [])
@@ -90,7 +124,7 @@ function boundsOf(g) {
     s = 90,
     e = -180,
     n = -90;
-  for (const poly of g.coordinates)
+  for (const poly of g.type === "Polygon" ? [g.coordinates] : g.coordinates)
     for (const ring of poly)
       for (const [x, y] of ring) {
         w = Math.min(w, x);
@@ -109,13 +143,31 @@ const color = [
   "#ffb186",
   "#f7e8bd",
 ];
+// Keep overview labels compact, but spell out the full airport on a focused route.
+const airportLabel = [
+  "case",
+  [
+    "all",
+    ["has", "airportName"],
+    ["!=", ["get", "airportName"], ["get", "name"]],
+  ],
+  [
+    "concat",
+    ["get", "name"],
+    "\n",
+    ["get", "airportName"],
+    " · ",
+    ["get", "code"],
+  ],
+  ["concat", ["get", "name"], " · ", ["get", "code"]],
+];
 const instances = new WeakMap();
-function mount(root, { places, world, onSelect, stats = false }) {
+function mount(root, { places, onSelect, stats = false, view }) {
   instances.get(root)?.destroy();
   root.replaceChildren();
   root.classList.add("globe-atlas");
   let state = {
-      scope: "world",
+      scope: view?.scope === "china" ? "china" : "world",
       layer: stats ? "records" : "country",
       records: {},
       selected: "",
@@ -132,12 +184,37 @@ function mount(root, { places, world, onSelect, stats = false }) {
     lastModeKey = "",
     metroKey = "",
     railLoaded = false;
-  let flightView = null;
+  let flightView = null,
+    recordsVersion = 0;
+  let offline = navigator.onLine === false,
+    baseFailures = 0,
+    haveOfflineLand = false;
   const byId = new Map(places.map((p) => [p.id, p])),
     coarse = new Map(),
     fine = new Map(),
     metroFiles = new Map();
+  const countyOverviewZoom = 4.5;
+  const provinceIds = new Set(
+    places
+      .filter((p) => /^cn-\d{2}0000$/.test(p.id) && p.type === "region")
+      .map((p) => p.id),
+  );
+  let countyViewport = null,
+    viewportVersion = 0,
+    pendingCountyFrame = 0;
+  const counties = createCountyCache(getJSON, () => {
+    if (pendingCountyFrame || disposed) return;
+    pendingCountyFrame = requestAnimationFrame(() => {
+      pendingCountyFrame = 0;
+      geometryVersion++;
+      render();
+    });
+  });
   function shape(p) {
+    if (p?.countyChunk) {
+      const county = counties.geometry(p);
+      if (county) return county;
+    }
     if (!p?.path) return null;
     if (!coarse.has(p.id)) coarse.set(p.id, geometry(p.path));
     return fine.get(p.id) || coarse.get(p.id);
@@ -145,7 +222,6 @@ function mount(root, { places, world, onSelect, stats = false }) {
   const touristIds = new Set(places.filter((p) => p.tourist).map((p) => p.id));
   const style = {
     version: 8,
-    glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
     projection: { type: "globe" },
     sources: {
       satellite: {
@@ -160,9 +236,10 @@ function mount(root, { places, world, onSelect, stats = false }) {
       },
       streets: {
         type: "vector",
-        url: "https://tiles.openfreemap.org/planet",
+        url: offline ? offlineTileJSON : streetTileJSON,
         attribution: "© OpenStreetMap · OpenFreeMap",
       },
+      land: { type: "geojson", data: empty(), tolerance: 0.8, maxzoom: 8 },
       areas: { type: "geojson", data: empty(), tolerance: 0, maxzoom: 20 },
       pins: { type: "geojson", data: empty() },
       metro: {
@@ -183,6 +260,13 @@ function mount(root, { places, world, onSelect, stats = false }) {
         id: "space",
         type: "background",
         paint: { "background-color": "#071323" },
+      },
+      {
+        id: "offline-land",
+        type: "fill",
+        source: "land",
+        layout: { visibility: offline ? "visible" : "none" },
+        paint: { "fill-color": "#314f52", "fill-outline-color": "#658282" },
       },
       ...normalLayers,
       {
@@ -474,15 +558,13 @@ function mount(root, { places, world, onSelect, stats = false }) {
         id: "flight-airport-labels",
         type: "symbol",
         source: "airports",
-        filter: ["<", ["get", "rank"], 8],
         layout: {
-          "text-field": ["get", "code"],
+          "text-field": ["step", ["zoom"], ["get", "name"], 6, airportLabel],
+          "text-variable-anchor": ["left", "right", "top", "bottom"],
+          "text-radial-offset": 0.6,
           "text-font": font,
           "text-size": 10,
-          "text-letter-spacing": 0.13,
-          "text-offset": [0.55, 0],
-          "text-anchor": "left",
-          "text-padding": 8,
+          "text-padding": 3,
           "symbol-sort-key": ["get", "rank"],
         },
         paint: {
@@ -509,10 +591,11 @@ function mount(root, { places, world, onSelect, stats = false }) {
         source: "airports",
         filter: ["==", ["get", "code"], ""],
         layout: {
-          "text-field": ["get", "code"],
+          "text-field": airportLabel,
+          "text-max-width": 18,
           "text-font": font,
           "text-size": 13,
-          "text-letter-spacing": 0.12,
+          "text-letter-spacing": 0.02,
           "text-offset": [0, -1.12],
           "text-allow-overlap": true,
         },
@@ -549,11 +632,18 @@ function mount(root, { places, world, onSelect, stats = false }) {
         type: "symbol",
         source: "flightHubs",
         layout: {
-          "text-field": ["get", "code"],
+          "text-field": [
+            "step",
+            ["zoom"],
+            ["concat", ["get", "name"], " · ", ["get", "code"]],
+            6,
+            airportLabel,
+          ],
+          "text-max-width": 18,
           "text-font": font,
           "text-size": 13,
           "text-offset": [0, 1.15],
-          "text-letter-spacing": 0.14,
+          "text-letter-spacing": 0.02,
           "text-padding": 2,
         },
         paint: {
@@ -625,13 +715,24 @@ function mount(root, { places, world, onSelect, stats = false }) {
       },
     ],
   };
+  if (offline) {
+    for (const layer of style.layers) {
+      if (
+        layer.source === "satellite" ||
+        layer.source === "streets" ||
+        layer.id.startsWith("normal-")
+      ) {
+        layer.layout = { ...layer.layout, visibility: "none" };
+      }
+    }
+  }
   let map;
   try {
     map = new maplibregl.Map({
       container: root,
       style,
-      center: [105, 25],
-      zoom: stats ? 0.7 : 1.5,
+      center: view?.center || [105, 25],
+      zoom: view?.zoom ?? (stats ? 0.7 : 1.5),
       maxZoom: 19,
       minZoom: 0,
       maxPitch: 0,
@@ -653,19 +754,125 @@ function mount(root, { places, world, onSelect, stats = false }) {
   map.dragRotate.disable();
   map.touchPitch.disable();
   map.keyboard.disableRotation();
-  const observer = new ResizeObserver(() => map.resize());
+  const note = document.createElement("div");
+  note.className = "offline-map-note";
+  note.setAttribute("role", "status");
+  const message = document.createElement("span"),
+    retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "重试";
+  note.append(message, retry);
+  root.append(note);
+  const countyNote = document.createElement("div");
+  countyNote.className = "offline-map-note county-map-note";
+  countyNote.setAttribute("role", "status");
+  countyNote.hidden = true;
+  const countyMessage = document.createElement("span"),
+    retryCounty = document.createElement("button");
+  retryCounty.type = "button";
+  retryCounty.textContent = "重试";
+  retryCounty.onclick = () => {
+    counties.retry();
+    updateCountyNotice();
+  };
+  countyNote.append(countyMessage, retryCounty);
+  root.append(countyNote);
+  function updateCountyNotice() {
+    const overview = map.getZoom() < countyOverviewZoom;
+    const status = counties.status();
+    countyNote.hidden =
+      offline ||
+      flightView ||
+      state.layer !== "county" ||
+      (!overview && status === "ready");
+    if (countyNote.hidden) return;
+    countyMessage.textContent = overview
+      ? "点选省份或放大地图，展开区县"
+      : status === "error"
+        ? "部分区县边界暂时无法载入，可点选地名标记"
+        : "正在载入区县边界…";
+    retryCounty.hidden = overview || status !== "error";
+  }
+  function updateNotice() {
+    note.hidden = !offline;
+    updateCountyNotice();
+    message.textContent =
+      navigator.onLine === false
+        ? "离线地图 · 显示本机边界与地点"
+        : "底图暂时无法载入 · 显示本机边界与地点";
+    retry.hidden = navigator.onLine === false;
+  }
+  function connectivityChanged() {
+    baseFailures = 0;
+    offline = navigator.onLine === false;
+    updateNotice();
+    if (!offline) {
+      map.getSource("streets")?.setUrl(streetTileJSON);
+      counties.retry();
+    }
+    render();
+  }
+  retry.onclick = connectivityChanged;
+  window.addEventListener("offline", connectivityChanged);
+  window.addEventListener("online", connectivityChanged);
+  updateNotice();
+  // Browsers can report "online" even when the tile server cannot be reached.
+  map.on("error", (e) => {
+    const activeBase = state.basemap === "normal" ? "streets" : "satellite";
+    if (disposed || offline || e.sourceId !== activeBase) return;
+    if (e.error?.status === 404 || e.error?.name === "AbortError") return;
+    if (
+      ++baseFailures >= 3 ||
+      (e.sourceId === "streets" && !e.tile && state.basemap === "normal")
+    ) {
+      offline = true;
+      updateNotice();
+      render();
+    }
+  });
+  map.on("sourcedata", (e) => {
+    if (
+      !offline &&
+      e.tile &&
+      e.sourceId === (state.basemap === "normal" ? "streets" : "satellite")
+    )
+      baseFailures = 0;
+  });
+  const observer = new ResizeObserver(() => {
+    if (!disposed) map.resize();
+  });
   observer.observe(root);
   const reduced = () =>
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   function listed() {
-    return places.filter((p) => {
+    const overview = map.getZoom() < countyOverviewZoom;
+    const candidates =
+      state.layer === "records"
+        ? Object.keys(state.records)
+            .map((id) => byId.get(id))
+            .filter(Boolean)
+        : places;
+    return candidates.filter((p) => {
       if (state.scope === "china" && p.country !== "中国") return false;
-      if (state.layer === "records") return !!state.records[p.id];
+      if (state.layer === "records") return true;
+      if (state.layer === "county") {
+        if (overview)
+          return (
+            provinceIds.has(p.id) ||
+            (p.type === "county" &&
+              (state.records[p.id] || p.id === state.selected))
+          );
+        if (p.type !== "county" && !(p.taiwan && p.type === "prefecture"))
+          return false;
+        return (
+          !p.bbox || !countyViewport || intersectsBounds(p.bbox, countyViewport)
+        );
+      }
       if (state.layer === "prefecture")
         return (
           p.type === "prefecture" ||
           ["cn-810000", "cn-820000"].includes(p.id) ||
-          (p.type === "county" && p.parent === "海南省")
+          (p.type === "county" && p.parent === "海南省" && !p.prefectureId)
         );
       if (state.layer === "city") return touristIds.has(p.id);
       return p.type === state.layer;
@@ -679,10 +886,23 @@ function mount(root, { places, world, onSelect, stats = false }) {
       state.transit,
       state.railway,
       Boolean(flightView),
+      offline,
     ].join("|");
     if (modeKey !== lastModeKey) {
       lastModeKey = modeKey;
-      const normal = state.basemap === "normal";
+      const normal = state.basemap === "normal" && !offline;
+      map.setLayoutProperty(
+        "offline-land",
+        "visibility",
+        offline ? "visible" : "none",
+      );
+      if (offline && !haveOfflineLand) {
+        haveOfflineLand = true;
+        const countries = places.filter((p) => p.type === "country" && p.path);
+        map
+          .getSource("land")
+          .setData(collection(countries.map((p) => feature(shape(p)))));
+      }
       if (root.dataset.scope !== state.scope)
         map.setProjection({
           type: state.scope === "china" ? "mercator" : "globe",
@@ -691,7 +911,7 @@ function mount(root, { places, world, onSelect, stats = false }) {
       map.setLayoutProperty(
         "satellite",
         "visibility",
-        normal ? "none" : "visible",
+        offline || normal ? "none" : "visible",
       );
       for (const layer of normalLayers)
         map.setLayoutProperty(
@@ -710,7 +930,9 @@ function mount(root, { places, world, onSelect, stats = false }) {
         map.setLayoutProperty(
           id,
           "visibility",
-          flightView ? "none" : "visible",
+          flightView || (offline && (id === "place-labels" || id === "roads"))
+            ? "none"
+            : "visible",
         );
       }
       map.setPaintProperty(
@@ -728,7 +950,11 @@ function mount(root, { places, world, onSelect, stats = false }) {
         map.setLayoutProperty(
           id,
           "visibility",
-          state.railway && !flightView ? "visible" : "none",
+          state.railway &&
+            !flightView &&
+            (!offline || id === "railway-overview")
+            ? "visible"
+            : "none",
         );
       for (const id of [
         "metro-casing",
@@ -760,26 +986,60 @@ function mount(root, { places, world, onSelect, stats = false }) {
           });
       }
     }
-    if (flightView) return;
+    if (flightView) {
+      counties.visible([]);
+      countyNote.hidden = true;
+      return;
+    }
+    const countyDetail = map.getZoom() >= countyOverviewZoom;
+    if (
+      ["county", "records", "prefecture"].includes(state.layer) &&
+      countyDetail
+    ) {
+      const box = viewportBounds(map.getBounds());
+      // At closer scales drop the previously loaded large window, even if it contains this one.
+      if (
+        !containsBounds(countyViewport, box) ||
+        countyViewport[2] - countyViewport[0] > (box[2] - box[0]) * 2
+      ) {
+        countyViewport = bufferBounds(box);
+        viewportVersion++;
+      }
+    }
     const band = Math.min(5, Math.floor(map.getZoom()));
     const key = [
       state.scope,
       state.layer,
       state.selected,
-      JSON.stringify(state.records),
+      recordsVersion,
       geometryVersion,
+      viewportVersion,
+      countyDetail,
       band,
     ].join("|");
     if (key === lastDataKey) return;
     lastDataKey = key;
     const polygons = [],
       points = [];
-    for (const p of listed()) {
+    const candidates = listed();
+    // Country-scale records use center marks. Detailed packets are downloaded only in view.
+    const inRange = (p) =>
+      p.countyChunk &&
+      countyDetail &&
+      countyViewport &&
+      intersectsBounds(p.bbox, countyViewport);
+    counties.visible(candidates.filter(inRange).map((p) => p.countyChunk));
+    updateCountyNotice();
+    for (const p of candidates) {
+      const drill =
+        state.layer === "county" && !countyDetail && provinceIds.has(p.id);
+      const countyPin = p.countyChunk && !inRange(p);
       const props = {
         id: p.id,
         name: p.name,
         kind: p.type,
-        status: state.records[p.id]?.status || "",
+        status: drill ? "" : state.records[p.id]?.status || "",
+        drill,
         selected: state.selected === p.id,
         label: p.name,
         flag:
@@ -788,11 +1048,13 @@ function mount(root, { places, world, onSelect, stats = false }) {
             : "",
       };
       // Cities are point destinations even when they also have an administrative record.
-      const g = state.layer === "city" ? null : shape(p);
+      const g = state.layer === "city" || countyPin ? null : shape(p);
       if (g) polygons.push(feature(g, props));
       if (
         (p.type === "country" && (p.labelRank || 5) <= Math.max(2, band + 1)) ||
         (!g && p.type !== "country") ||
+        (state.layer === "county" && countyDetail) ||
+        drill ||
         props.status ||
         props.selected ||
         (p.type !== "country" && band > 4)
@@ -834,13 +1096,13 @@ function mount(root, { places, world, onSelect, stats = false }) {
       !loaded ||
       disposed ||
       flightView ||
-      state.layer === "city" ||
+      ["city", "county", "sight"].includes(state.layer) ||
       map.getZoom() < 4
     )
       return;
     const token = ++revision;
     try {
-      const index = await detailIndex;
+      const index = await detailIndex();
       const list = listed().filter(
         (p) =>
           !fine.has(p.id) && (p.id === state.selected || map.getZoom() >= 6),
@@ -904,7 +1166,7 @@ function mount(root, { places, world, onSelect, stats = false }) {
       return;
     const token = ++metroRevision;
     try {
-      const index = await metroIndex;
+      const index = await metroIndex();
       const files = index
         .filter(([, boxes]) => boxes.some(overlaps))
         .map(([file]) => file);
@@ -1001,8 +1263,12 @@ function mount(root, { places, world, onSelect, stats = false }) {
       center: [+p.lon, +p.lat],
       zoom: street ? 15 : p.type === "sight" ? 13 : 10,
     };
-    if (g && !street && (p.type === "country" || state.layer !== "city")) {
-      const b = boundsOf(g);
+    if (
+      (g || p.countyChunk) &&
+      !street &&
+      (p.type === "country" || state.layer !== "city")
+    ) {
+      const b = p.countyChunk ? p.bbox : boundsOf(g);
       if (b[2] - b[0] < 300) {
         // Compute a stable extent fit even while the globe is facing another continent.
         const mercY = (lat) =>
@@ -1053,7 +1319,7 @@ function mount(root, { places, world, onSelect, stats = false }) {
   }
   function styleFlights() {
     if (!loaded || !flightView) return;
-    const light = state.basemap === "normal",
+    const light = !offline && state.basemap === "normal",
       data = flightView.data,
       destination = flightView.destination;
     const domestic = data.mode === "domestic";
@@ -1270,7 +1536,10 @@ function mount(root, { places, world, onSelect, stats = false }) {
       })
       .sort((a, b) => a.distance - b.distance)[0].code;
   }
-  map.on("load", () => {
+  // The application layers only require a parsed style. Waiting for "load" blocks
+  // offline marks on remote tile requests during a cold start or network transition.
+  map.once("style.load", () => {
+    if (disposed) return;
     loaded = true;
     const flagCanvas = document.createElement("canvas");
     flagCanvas.width = 64;
@@ -1336,10 +1605,22 @@ function mount(root, { places, world, onSelect, stats = false }) {
     const hits = map.queryRenderedFeatures(e.point, {
       layers: ["destination-dots", "destination-names", "area-hit"],
     });
-    if (hits.length) {
-      const id = hits[0].properties.id;
-      onSelect?.(id);
+    if (!hits.length) return;
+    // A neighboring label may overlap the polygon being tapped at district scale.
+    const polygon =
+      state.layer === "county" &&
+      map.getZoom() >= countyOverviewZoom &&
+      hits.find((hit) => hit.layer.id === "area-hit");
+    const target = polygon || hits[0];
+    if (target.properties.drill === true) {
+      map.flyTo({
+        center: e.lngLat,
+        zoom: Math.max(5.6, map.getZoom() + 1.6),
+        duration: reduced() ? 0 : 700,
+      });
+      return;
     }
+    onSelect?.(target.properties.id);
   });
   map.on("mousemove", (e) => {
     if (map.isMoving()) return;
@@ -1355,12 +1636,24 @@ function mount(root, { places, world, onSelect, stats = false }) {
   });
   const instance = {
     update(next) {
+      if (disposed) return;
+      if (Number.isFinite(next.recordsVersion))
+        recordsVersion = next.recordsVersion;
+      else if (next.records && next.records !== state.records) recordsVersion++;
       const changed = next.scope && next.scope !== state.scope;
+      const switchBase = next.basemap && next.basemap !== state.basemap;
       state = { ...state, ...next };
+      if (switchBase && offline && navigator.onLine !== false)
+        connectivityChanged();
       render();
       if (changed) reset();
       refine();
       metros();
+    },
+    getView() {
+      if (disposed || flightView) return null;
+      const { lng, lat } = map.getCenter();
+      return { center: [lng, lat], zoom: map.getZoom(), scope: state.scope };
     },
     focus,
     reset,
@@ -1371,9 +1664,18 @@ function mount(root, { places, world, onSelect, stats = false }) {
       map.zoomTo(map.getZoom() + Math.log2(k), { duration: 300 });
     },
     destroy() {
+      if (disposed) return;
       disposed = true;
       observer.disconnect();
+      window.removeEventListener("online", connectivityChanged);
+      window.removeEventListener("offline", connectivityChanged);
+      note.remove();
+      countyNote.remove();
+      cancelAnimationFrame(pendingCountyFrame);
+      counties.destroy();
       map.remove();
+      instances.delete(root);
+      delete root.dataset.scope;
     },
   };
   instances.set(root, instance);

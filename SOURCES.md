@@ -66,3 +66,13 @@ travel-tips.json 包含 148 条目的地提示。中文维基导游的改写内�
 2026-11-27 的航线快照采用 [WhatFliesWhere 航线明细](https://whatflieswhere.com/data/routes) 与[机场资料](https://whatflieswhere.com/data)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。应用精简字段、配对都市机场、翻译部分城市名，并按出发方向绘制大圆航线。机场所属都市代码补自 [AirportMiles](https://airportmiles.com/downloads/airports.json)（CC0）。航线含已公布、计划开航或恢复的班次。季节间歇、尚待核验的班次及部分机场连接可能缺失。地图与统计仅采用有明确两端机场的路线，个别机场资料页的汇总数会略高。国内与国际及地区按两端机场所在航空市场划分。中国内地往返港澳台归入「国际及地区」。
 
 站内阅读资料依据目录既有地点介绍与中文维基导游旅行目的地文章整理、节选和改写。place-reading.json 保留文章修订编号，阅读卡片「资料来源」可核对相应修订，维基导游内容及改写遵循 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。地名显示使用简体中文及大陆常用简称，数据记录仍以原地点编号关联。
+
+## 内地区县和重庆主城景点
+
+内地 31 个省级行政区的区县层共收录 2,844 个县级行政区，按六位区划代码标识。采用[阿里云 DataV 区域边界](https://datav.aliyun.com/portal/school/atlas/area_selector)的省、市两级下辖区域文件及海南省直辖县级行政区单独边界文件。区划名称、数量和边界按这份资料统计，尚未反映其发布后发生的撤并和设区。县级覆盖率的分母是本图册收录数。东莞、中山、儋州、嘉峪关四个不辖县级行政区的地级市计入地级覆盖率。港澳分区和台湾县市沿用上节列出的独立资料。
+
+区县边界保留源多边形、孔洞与分岛，依照 [DataV 坐标说明](https://help.aliyun.com/zh/datav/datav-6-0/user-guide/map-data-format)转换至底图使用的经纬度并保留五位小数，按省拆分为 31 个按需获取的文件。介绍中的距离从资料提供的行政中心计算，均为直线距离。工具 `python3 tools/build_localities.py --source /本地缓存路径 --download` 可重建目录和分块。
+
+重庆中心城区新增洪崖洞、解放碑、朝天门广场、长江索道北站、三峡博物馆、人民大礼堂、李子坝轨道观景平台、磁器口古镇、鹅岭公园和湖广会馆的独立标记。地点信息参考[渝中区文化旅游委](https://www.cqyz.gov.cn/bm_229/qwhlyw/)与[重庆市文化旅游委景区名录](https://whlyw.cq.gov.cn/hdjl_221/xzzq/202601/t20260106_15295212.html)。点位为游览参考位置。
+
+颐和园等十组重合的名录条目各保留一个可浏览景点。原世界遗产编号保留为历史记录索引，游客使用的地点卡片保留原遗产资料链接。丝绸之路长安—天山廊道的中国图层标记取自跨国系列遗产的汉长安城未央宫遗址，详见[世界遗产中心分项地图](https://whc.unesco.org/en/list/1442/maps/)。
