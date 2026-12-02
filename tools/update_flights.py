@@ -65,14 +65,25 @@ def build(args):
                 or not re.fullmatch(r'[A-Z]{2}', country)
                 or not (-180 <= lon <= 180 and -90 <= lat <= 90)):
             raise ValueError(f'Invalid or duplicate airport: {code}')
-        city = row['city'] or row['name']
+        airport_name = row['name'].strip()
+        city = row['city'].strip()
         city_code = None
         reference = by_iata.get(code)
         if reference and reference['country'] == country:
             # In the event of a reassigned IATA code, do not attach an old metropolitan area.
             if math.hypot(lon - reference['longitude'], lat - reference['latitude']) < 0.5:
                 city_code = reference.get('city_code')
-        airports[code] = [row['name'], city, country, round(lon, 5), round(lat, 5), city_code]
+                if not airport_name or airport_name == code:
+                    airport_name = reference.get('name') or ''
+                if not city or city in (airport_name, code):
+                    city = reference.get('municipality') or reference.get('served_city') or ''
+        # Some source rows contain only a locality and an airport-type suffix.
+        # Lampang's reference served_city includes a tourism slogan; use the locality.
+        if not city or city in (airport_name, code) or (code == 'LPT' and city == 'Lampang horse carriage'):
+            city = re.sub(r'\s+(Airport|Airfield)$', '', airport_name, flags=re.IGNORECASE)
+        if not airport_name or airport_name == code or not city or city == code:
+            raise ValueError(f'Missing airport or served-city name: {code}')
+        airports[code] = [airport_name, city, country, round(lon, 5), round(lat, 5), city_code]
         if code in translations:
             airports[code].append(translations[code])
         published_departure_counts[code] = int(row['nonstop_destinations'])
