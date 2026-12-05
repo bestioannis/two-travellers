@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fff4df">
+  <title>更新双人旅图</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.55 -apple-system, BlinkMacSystemFont, sans-serif; color: #57483e; background: #fff7e9; }
+    * { box-sizing: border-box; }
+    body { min-height: 100vh; min-height: 100svh; margin: 0; padding: 24px; display: grid; place-items: center; }
+    main { width: min(100%, 25rem); padding: 25px; background: #fffdf6; border: 1px solid #c9b49d; border-radius: 24px; box-shadow: 0 3px 0 #e3d0b8; }
+    img { width: 82px; height: 58px; object-fit: contain; }
+    h1 { margin: 8px 0; font-size: 25px; }
+    p { margin: 8px 0 16px; }
+    #status { color: #715447; }
+    button, a { display: inline-block; padding: 10px 14px; border: 1px solid #c9b49d; border-radius: 13px; font: inherit; color: inherit; text-decoration: none; background: #ffe0dc; cursor: pointer; }
+    a { background: #fff8e8; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="./travel-pals.png" alt="">
+    <h1>更新双人旅图</h1>
+    <p>保留这台设备上 Muir 和 Nancy 的旅行标记。</p>
+    <p id="status" role="status" aria-live="polite">正在检查可用版本…</p>
+    <button id="retry" type="button" hidden>重新检查</button>
+    <a href="./">返回地图</a>
+  </main>
+  <script>
+    const status = document.getElementById("status");
+    const retry = document.getElementById("retry");
+    const root = new URL("./", location.href);
+    const workers = navigator.serviceWorker;
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    function activeVersion() {
+      const current = workers.controller;
+      if (!current) return Promise.resolve("");
+      return new Promise(resolve => {
+        const channel = new MessageChannel();
+        const done = version => {
+          clearTimeout(timer);
+          channel.port1.close();
+          resolve(typeof version === "string" && current === workers.controller ? version : "");
+        };
+        const timer = setTimeout(() => done(""), 650);
+        channel.port1.onmessage = event => done(event.data?.version);
+        try { current.postMessage({type: "travel-version"}, [channel.port2]); }
+        catch { done(""); }
+      });
+    }
+
+    async function install(signal) {
+      const response = await fetch("./release.json?check=" + Date.now(), {cache: "no-store", signal});
+      if (!response.ok) throw Error();
+      const {version} = await response.json();
+      if (!/^[0-9a-f]{14}$/.test(version)) throw Error();
+      if (await activeVersion() === version) return;
+      status.textContent = "正在更新离线地图，请保持页面打开…";
+      // A release-specific script URL also bypasses stale intermediary HTTP caches.
+      const worker = new URL("sw.js", root);
+      worker.searchParams.set("release", version);
+      const reg = await workers.register(worker, {scope: root.href, updateViaCache: "none"});
+      if (!reg.installing && !reg.waiting) await reg.update();
+      while (!signal.aborted) {
+        if (await activeVersion() === version) return;
+        if (!(reg.installing || reg.waiting || reg.active)) throw Error();
+        await delay(350);
+      }
+      throw Error();
+    }
+
+    let attempt = 0;
+    async function update() {
+      const token = ++attempt;
+      retry.hidden = true;
+      if (!workers || !window.isSecureContext) {
+        status.textContent = "这个浏览器无法安装离线地图。请用 Safari 打开原网址。";
+        return;
+      }
+      status.textContent = "正在检查可用版本…";
+      const controller = new AbortController();
+      let timer;
+      try {
+        await Promise.race([
+          install(controller.signal),
+          new Promise((_, reject) => { timer = setTimeout(reject, 120000); })
+        ]);
+        if (token !== attempt) return;
+        status.textContent = "新版已就绪，正在打开地图…";
+        location.replace(root.href);
+      } catch {
+        if (token !== attempt) return;
+        status.textContent = navigator.onLine
+          ? "这次更新未完成。可以重试，或先返回已安装的地图。"
+          : "当前已离线。联网后可继续更新。";
+        retry.hidden = false;
+      } finally {
+        clearTimeout(timer);
+        controller.abort();
+      }
+    }
+    retry.onclick = update;
+    update();
+  </script>
+</body>
+</html>

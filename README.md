@@ -32,4 +32,4 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 地图边界与数据覆盖说明见 [数据来源](SOURCES.md)。
 
-修改网页或地图数据后，从项目根目录运行 `python3 tools/update_cache.py`，随其他更改一起提交更新后的 sw.js，让已安装的设备获取新版。
+修改网页或地图数据后，从项目根目录运行 `python3 tools/update_cache.py`，把生成的 sw.js 和 release.json 随网页一起发布。已安装的旅图会在启动、回到前台及恢复联网时检查更新。如果仍看到旧界面，可从平常使用的入口打开[更新页](./update.html)。更新保留该入口已有的旅行标记。

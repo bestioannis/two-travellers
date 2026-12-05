@@ -769,7 +769,7 @@ function account() {
     '<h3>个人数据存在哪里？</h3><p>用 iPhone 的 Safari 打开时，两人的地点标记和旧版记录存在这台手机的 Safari「网站数据」里。关闭网页后仍会保留。要看占用空间，可到「设置 → App → Safari → 高级 → 网站数据」搜索 bestioannis.github.io。显示的大小包含离线地图和网页缓存。它们不会提交到 GitHub，也不会自动生成「文件」中的文档。清除网站数据可能删除记录，想留一份独立文件可点「导出备份」。街道底图按当前视野从 OpenFreeMap 加载公开图块。请求中只有地图区域，不会附带个人记录。开通同步并登录后，记录也会保存在你们的 Supabase 数据库，仅两位获准成员可通过应用访问。GitHub 公开托管网页代码和地图资料。导出的备份由你保管。</p><h3>备份与恢复</h3><p>导出 JSON 可保存两人的标记及旧版记录。导入会合并地点，相同旅行者和地点使用备份中的记录。旧版共同标记会归入 Muir，原有日期和文字也会随备份保留。</p><div class="actions">' +
     btn("export", "导出备份") +
     btn("import", "导入备份") +
-    '</div><input type="file" accept=".json,application/json" id="file" hidden><p id="account-msg" role="status"></p><h3>装到 iPhone</h3><p>在 Safari 打开网站，点分享菜单，选择「添加到主屏幕」。</p><p><a href="SOURCES.md" target="_blank" rel="noopener">地图与目的地资料来源 ↗</a></p>';
+    '</div><input type="file" accept=".json,application/json" id="file" hidden><p id="account-msg" role="status"></p><h3>iPhone 应用</h3><p>在 Safari 的分享菜单中选择「添加到主屏幕」。从主屏幕安装的旅图有独立的网站数据，请在平常记录旅行的入口更新。</p><p><a href="./update.html">检查应用更新</a></p><p><a href="SOURCES.md" target="_blank" rel="noopener">地图与目的地资料来源 ↗</a></p>';
   updateSyncStatus();
   async function perform(fn) {
     try {
@@ -864,8 +864,6 @@ async function boot() {
 
     $("loading").hidden = true;
     refresh();
-    if ("serviceWorker" in navigator)
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
   } catch (e) {
     $("loading").textContent = "地图载入失败，请联网刷新。";
     console.error(e);
