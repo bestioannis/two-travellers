@@ -19,6 +19,7 @@ MUNICIPALITIES = {"11", "12", "31", "50"}
 # Cross-source identifiers reviewed for the same visitor destination. A district's
 # different attractions and individual parts of serial properties remain separate.
 ALIASES = {
+    "wh-439": "poi-8f9393edb40a",
     "wh-880": "poi-a3a14766b24e", "wh-1541": "poi-df76fed7caa3",
     "wh-1114": "poi-8f28c1046ca4", "wh-1003": "poi-6376b05dddb0",
     "wh-912": "poi-73734d1e23c4", "wh-811": "poi-fceb3d80be80",
@@ -179,6 +180,25 @@ def build(cache, fetch):
         new_sights.append(dict(id="poi-cq-"+slug,name=name,alias=alias,type="sight",country="中国",countryCode="CN",provinceId="cn-500000",
                                region="重庆市",parent=district,lon=lon,lat=lat,overview=overview,tip=tip,guideUrl=source,
                                tipSource=source,tipSourceLabel="重庆市文化旅游资料"))
+    review = read(ROOT / "tools/sight_review.json")
+    wuhan = []
+    for item in review["wuhan"]:
+        lon, lat = wgs(*item["gcj"])
+        sight = dict(id="poi-wh-"+item["slug"], type="sight", countryCode="CN", country="中国",
+                     provinceId="cn-420000", prefectureId="cn-420100", region="湖北省", parent=item["district"],
+                     name=item["name"], alias=item["alias"], lon=lon, lat=lat, overview=item["overview"], tip=item["tip"],
+                     guideUrl="https://english.wuhan.gov.cn/travel/", coordinateSource="https://www.amap.com/place/"+item["poi"])
+        wuhan.append(sight)
+    new_sights.extend(wuhan)
+    # The original two-palace heritage marker was in Shenyang. Keep that
+    # identifier there and make the Beijing component independently selectable.
+    lon, lat = wgs(116.397029, 39.917839)
+    new_sights.append(dict(id="poi-bj-forbidden-city", name="北京故宫", alias="故宫博物院 紫禁城 北京故宫博物院",
+                           type="sight", countryCode="CN", country="中国", provinceId="cn-110000", region="北京市", parent="东城区",
+                           lon=lon, lat=lat, mapAnchor="故宫博物院宫内", coordinateSource="https://www.amap.com/place/B000A8UIN8",
+                           guideUrl="https://www.dpm.org.cn/", heritageUrl="https://whc.unesco.org/en/list/439/",
+                           overview="故宫位于北京老城中轴线上，宫殿自午门沿中轴向北展开。它与沈阳故宫同属明清故宫世界遗产。",
+                           tip="从午门向北穿过外朝和内廷，由神武门出宫后可继续步行至景山。"))
     for item in new_sights:
         places[item["id"]] = item
     # Use the Chinese component of this transnational serial property for the
@@ -194,6 +214,27 @@ def build(cache, fetch):
         if len(dest.get("overview",""))<35:
             patch["overview"] = old["overview"]
         patches[stable_id] = patch
+    for pid, name in review["names"].items():
+        current = places[pid]
+        if current["name"] != name:
+            patch = patches.setdefault(pid, {})
+            patch["alias"] = " ".join(filter(None, (patch.get("alias", current.get("alias")), current["name"])))
+            patch["name"] = name
+    for pid, fields in review["patches"].items():
+        patch = patches.setdefault(pid, {})
+        if fields.get("alias"):
+            fields = dict(fields, alias=" ".join(filter(None, (patch.get("alias", places[pid].get("alias")), fields["alias"]))))
+        patch.update(fields)
+    for pid, point in review["points"].items():
+        if "gcj" in point:
+            lon, lat = wgs(*point["gcj"])
+            source = "https://www.amap.com/place/" + point["poi"]
+        else:
+            lon, lat = point["wgs"]
+            source = point["source"]
+        patches.setdefault(pid, {}).update(lon=lon, lat=lat, mapAnchor=point["anchor"], coordinateSource=source)
+    for pid, fields in patches.items():
+        places[pid].update(fields)
     # Rebuild legacy auto-generated nearby lists against canonical IDs only.
     active_sights = [p for p in places.values() if p["type"]=="sight" and p["id"] not in ALIASES]
     by_county = defaultdict(list)
@@ -228,14 +269,14 @@ def build(cache, fetch):
     for p in new_sights:
         p.update(parents.get(p["id"], {}))
         # The plaza/observation deck can lie on the water-side of a generalized boundary.
-        district_id = next(k for k,c in counties.items() if c["provinceId"]=="cn-500000" and c["name"]==p["parent"])
+        district_id = next(k for k,c in counties.items() if c["provinceId"]==p["provinceId"] and c["name"]==p["parent"] and (not p.get("prefectureId") or c.get("prefectureId")==p["prefectureId"]))
         old = parents.get(p["id"], {}).get("countyId")
         if old and old!=district_id:
             by_county[old].remove(p)
         if old!=district_id:
             by_county[district_id].append(p)
         p["countyId"]=district_id
-        parents[p["id"]] = {"provinceId":p["provinceId"], "countyId":district_id}
+        parents[p["id"]] = {key:p[key] for key in ("provinceId","prefectureId","countyId") if key in p}
     for p in active_sights:
         if "距标记约" in p.get("sights","") or p in new_sights:
             near = sorted((distance(p,q),q["name"]) for q in active_sights if q["id"] != p["id"])[:2]
@@ -258,6 +299,22 @@ def build(cache, fetch):
             where = [c["region"],c["parent"]] if c["region"]!=c["parent"] else [c["region"]]
             neighbors=sorted((distance(c,other),other["name"]) for other in counties.values() if other["id"]!=pid and other["provinceId"]==c["provinceId"])[:2]
             c["overview"]=f"{c['name']}位于{''.join(where)}。附近的县级行政中心有"+"、".join(f"{n}（直线约 {max(1,round(km))} 公里）" for km,n in neighbors)+"。"
+    # City cards reuse actual selectable markers and retain separate points for distinct venues.
+    by_city = defaultdict(list)
+    municipalities = {"cn-"+code+"0000": "cn-"+code+"0100" for code in MUNICIPALITIES}
+    for sight in active_sights:
+        pid = sight["id"]
+        ancestors = parents.get(pid, {})
+        city = ancestors.get("prefectureId") or municipalities.get(ancestors.get("provinceId"))
+        if not city and sight.get("taiwan"):
+            city = next((key for key,p in places.items() if p["type"]=="prefecture" and p.get("taiwan") and p["name"]==sight.get("parent")),None)
+        if city:
+            by_city[city].append(sight)
+    for city, sights in by_city.items():
+        index_order = [s["id"] for s in wuhan] if city=="cn-420100" else []
+        sights.sort(key=lambda s: (index_order.index(s["id"]) if s["id"] in index_order else len(index_order),
+                                    0 if s.get("heritageUrl") else 1, distance(s,places[city]),s["id"]))
+        patches.setdefault(city,{})["sightIds"] = [s["id"] for s in sights]
     index={"counties":list(sorted(counties.values(),key=lambda p:p["id"])),"sights":new_sights,"parents":parents,"aliases":ALIASES,"patches":patches}
     write(ROOT/"china-localities.json", index)
     print(f"{len(counties)} counties, {len(PROVINCES)} chunks, {len(new_sights)} new sights, {len(ALIASES)} aliases")
