@@ -114,7 +114,7 @@ function legacyBackup(records) {
 }
 const wish = { status: "wish", note: "下次去", date: "2024-05-06" };
 const visited = { status: "visited", note: "第一次旅行", date: "2025-04-03" };
-test("V1 local records keep unknown authors; two profiles and repeat visits survive backup and reload", async () => {
+test("V1 local records migrate to Muir and both profiles survive backup and reload", async () => {
   const stamp = "2025-05-15T00:00:00.000Z_00000000-0000-0000-0000-000000000000";
   const storage = new Map([
     [
@@ -126,8 +126,8 @@ test("V1 local records keep unknown authors; two profiles and repeat visits surv
     ],
   ]);
   const { S } = openDevice({ storage });
-  assert.equal(S.records("legacy").kyoto.note, wish.note);
-  assert.equal(S.records("a").kyoto, undefined);
+  assert.equal(S.records("a").kyoto.note, wish.note);
+  assert.equal(S.records("legacy").kyoto, undefined);
   await S.save("kyoto", visited, "a");
   const id = await S.addVisit(
     "kyoto",
@@ -150,17 +150,14 @@ test("V1 local records keep unknown authors; two profiles and repeat visits surv
   await other.importBackup(backup);
   assert.equal(other.records("a").kyoto.visits[0].note, "再访");
   assert.equal(other.records("b").kyoto.status, "wish");
-  assert.equal(
-    openDevice({ storage }).S.records("legacy").kyoto.date,
-    "2024-05-06",
-  );
+  assert.equal(openDevice({ storage }).S.records("a").kyoto.date, visited.date);
   await other.importBackup(legacyBackup({ kyoto: visited }));
   assert.equal(other.records("b").kyoto.note, wish.note);
-  assert.equal(other.records("legacy").kyoto.note, visited.note);
+  assert.equal(other.records("a").kyoto.note, visited.note);
   const bad = JSON.parse(backup);
   bad.profiles.b.other = { status: "unexpected" };
   await assert.rejects(other.importBackup(JSON.stringify(bad)));
-  assert.equal(other.records("legacy").kyoto.note, visited.note);
+  assert.equal(other.records("a").kyoto.note, visited.note);
 });
 test("denied member cannot move local notes; guests transfer only after membership succeeds", async () => {
   const server = catalogServer(),
@@ -175,7 +172,10 @@ test("denied member cannot move local notes; guests transfer only after membersh
   await S.sync();
   await S.logout();
   assert.equal(S.records().x, undefined);
-  assert.equal([...storage.keys()].includes(guestKey + "/v2"), false);
+  assert.equal(
+    storage.has(guestKey + "/v2") || storage.has(guestKey + "/v3"),
+    false,
+  );
 });
 test("offline edits queue across restart; timestamps reject stale writes, including deletes", async () => {
   const server = catalogServer(),
@@ -254,4 +254,133 @@ test("an acknowledgement arriving after another local edit does not discard the 
   assert.equal(S.revision(), revision);
   assert.equal(S.state().pending, 0);
   assert.equal([...server.rows.values()][0].note, visited.note);
+});
+
+const rowIndex = (r) => JSON.stringify([r.member, r.place_id, r.entry_id]);
+const fixedStamp = (n) =>
+  "2024-01-01T00:00:0" + n + ".000Z_00000000-0000-0000-0000-000000000000";
+function snapshotWith(rows, pending = {}) {
+  return JSON.stringify({
+    version: 2,
+    rows: Object.fromEntries(rows.map((r) => [rowIndex(r), r])),
+    pending,
+    lastSync: "",
+  });
+}
+const oldMain = {
+  place_id: "cq",
+  member: "legacy",
+  entry_id: "mark",
+  ...visited,
+  stamp: fixedStamp(1),
+};
+const muirMain = { ...oldMain, member: "a", ...wish, stamp: fixedStamp(2) };
+const nancyMain = {
+  ...oldMain,
+  member: "b",
+  note: "南岸",
+  stamp: fixedStamp(3),
+};
+const uuid = "00000000-0000-4000-8000-000000000000";
+const prevVisit = { ...oldMain, entry_id: uuid, note: "历史重访" };
+const muirVisit = { ...prevVisit, member: "a", note: "另一次重访" };
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+test("existing Muir mark, shared mark and even colliding visit IDs survive automatic durable ownership migration", async () => {
+  const storage = new Map([
+    [
+      guestKey + "/v2",
+      snapshotWith([oldMain, muirMain, nancyMain, prevVisit, muirVisit]),
+    ],
+  ]);
+  const { S } = openDevice({ storage });
+  let r = S.records("a").cq;
+  assert.equal(r.note, wish.note);
+  assert.deepEqual(plain(r.previousMark), visited);
+  assert.deepEqual(
+    r.visits
+      .map((v) => v.note)
+      .sort()
+      .join("/"),
+    "历史重访/另一次重访",
+  );
+  assert.deepEqual(plain(S.records("legacy")), {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(storage.has(guestKey + "/v3"));
+  const ownedRows = Object.values(
+    JSON.parse(storage.get(guestKey + "/v3")).rows,
+  );
+  assert.equal(ownedRows.length, 5);
+  assert.ok(ownedRows.every((r) => r.member === "a" || r.member === "b"));
+  await S.save("cq", { status: "visited" }, "a");
+  assert.equal(S.records("a").cq.note, wish.note);
+  assert.equal(S.records("a").cq.date, wish.date);
+  const backup = S.exportBackup();
+  const other = openDevice().S;
+  await other.importBackup(backup);
+  assert.deepEqual(plain(other.records("a")), plain(S.records("a")));
+  await other.importBackup(backup);
+  assert.equal(other.records("a").cq.visits.length, 2);
+  await S.save("cq", null, "a");
+  assert.equal(openDevice({ storage }).S.records("a").cq, undefined);
+  assert.equal(S.records("b").cq.note, "南岸");
+});
+
+test("V1 and mixed V2 backup imports preserve Muir’s own wish and both independent visit sources", async () => {
+  const { S } = openDevice();
+  await S.save("cq", wish, "a");
+  await S.importBackup(legacyBackup({ cq: visited }));
+  assert.equal(S.records("a").cq.status, "wish");
+  assert.deepEqual(plain(S.records("a").cq.previousMark), visited);
+  const backup = JSON.stringify({
+    format: "two-travellers",
+    version: 2,
+    profiles: {
+      legacy: {
+        cq: { ...visited, visits: [{ id: uuid, note: "原先共用", date: "" }] },
+      },
+      a: {
+        cq: { ...wish, visits: [{ id: uuid, note: "原先 Muir", date: "" }] },
+      },
+      b: { cq: { ...visited, note: "Nancy" } },
+    },
+  });
+  await S.importBackup(backup);
+  await S.importBackup(backup);
+  assert.equal(S.records("a").cq.visits.length, 2);
+  assert.deepEqual(plain(S.records("a").cq.previousMark), visited);
+  assert.equal(S.records("b").cq.note, "Nancy");
+  const exported = JSON.parse(S.exportBackup());
+  assert.equal(exported.version, 3);
+  assert.deepEqual(Object.keys(exported.profiles), ["a", "b"]);
+});
+
+test("old cloud clients and migrated offline queues merge into Muir without duplicating or overwriting the other source", async () => {
+  const server = catalogServer(),
+    storage = new Map();
+  const { S } = openDevice({ storage, server });
+  await S.login("a", "pw");
+  const ns = guestKey.replace(/local$/, "https://example.supabase.co/a");
+  storage.set(
+    ns + "/v2",
+    snapshotWith([oldMain], { [rowIndex(oldMain)]: oldMain.stamp }),
+  );
+  const device = openDevice({ storage, server }).S;
+  assert.equal(device.state().pending, 1);
+  const second = openDevice({ server }).S;
+  await second.login("b", "pw");
+  await second.save("cq", wish, "a");
+  await second.sync();
+  await device.sync();
+  assert.equal(device.state().pending, 0);
+  assert.deepEqual(plain(device.records("a").cq.previousMark), visited);
+  await second.sync();
+  assert.deepEqual(plain(device.records("a")), plain(second.records("a")));
+  const newer = { ...oldMain, stamp: fixedStamp(8), note: "较早版本离线追加" };
+  const current = server.rows.get(rowIndex(oldMain));
+  server.rows.set(rowIndex(oldMain), { ...current, ...newer });
+  await device.sync();
+  assert.equal(device.records("a").cq.note, wish.note);
+  assert.equal(device.records("a").cq.previousMark.note, newer.note);
+  assert.equal(Object.keys(device.records("legacy")).length, 0);
 });

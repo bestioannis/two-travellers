@@ -63,6 +63,8 @@ test("sight aliases point straight to one canonical attraction and preserve heri
     assert.equal(index.aliases[id], undefined);
     assert.ok(index.patches[id].heritageUrl.startsWith("https://whc.unesco.org/"));
   }
+  assert.equal(original.get(index.aliases["wh-439"]).name,"沈阳故宫");
+  assert.equal(index.sights.find(p=>p.id==="poi-bj-forbidden-city").parent,"东城区");
   const id = index.aliases["wh-880"];
   assert.equal(original.get(id).name,"颐和园");
   const active = [...original.values()].filter(p => !index.aliases[p.id]);
@@ -70,10 +72,46 @@ test("sight aliases point straight to one canonical attraction and preserve heri
   assert.doesNotMatch(index.patches[id].sights,/颐和园/);
   for (const p of [...active.filter(p=>p.type==="sight"), ...index.sights]) assert.ok(index.parents[p.id]?.provinceId,p.name);
   for (const p of index.sights) {
-    assert.equal(p.provinceId,"cn-500000");
+    assert.ok(["cn-500000","cn-420000","cn-110000"].includes(p.provinceId));
     assert.ok(p.countyId && p.overview && p.tip && p.guideUrl, p.name);
   }
   assert.equal(index.sights.find(p=>p.name==="洪崖洞").countyId,"cn-500103");
   assert.equal(index.sights.find(p=>p.name==="磁器口古镇").countyId,"cn-500106");
   assert.equal(index.parents["poi-a3a14766b24e"].countyId,"cn-110108");
+});
+
+
+test("all mapped sights retain valid geographic coordinates and identifiable map sources",()=>{
+  const sights = [...original.values(), ...index.sights].filter(p => p.type === "sight" && !index.aliases[p.id]);
+  for (const base of sights) {
+    const p = {...base,...index.patches[base.id],...index.parents[base.id]};
+    assert.ok(Number.isFinite(p.lon) && Number.isFinite(p.lat) && p.lon > 73 && p.lon < 135 && p.lat > 17 && p.lat < 54,p.id);
+    assert.ok(/^cn-\d{6}$/.test(p.provinceId),p.name);
+    assert.ok(p.coordinateSource || p.guideUrl || p.heritageUrl,p.id);
+    if (p.mapAnchor) assert.match(p.coordinateSource,/^https:\/\//);
+  }
+  const museum=index.patches["poi-e20946cfce13"], haihun=index.patches["poi-2e5d1570f330"];
+  assert.equal(index.parents["poi-e20946cfce13"].countyId,"cn-360113");
+  assert.equal(index.parents["poi-2e5d1570f330"].countyId,"cn-360112");
+  assert.ok(Math.abs(museum.lat-28.70924)<0.0001 && Math.abs(museum.lon-115.87696)<0.0001);
+  assert.ok(Math.abs(haihun.lat-29.03320)<0.0001 && Math.abs(haihun.lon-115.93496)<0.0001);
+  assert.equal(index.parents["poi-4bd9b0a95dce"].prefectureId,"cn-411400");
+  assert.equal(index.parents["poi-1baf2d6dfcb4"].prefectureId,"cn-410100");
+  assert.equal(index.patches["wh-637"].name,"九寨沟");
+  assert.ok(index.patches["wh-637"].alias.includes("九寨沟风景名胜区"));
+});
+
+test("Wuhan and other city cards link to distinct selectable local sights",()=>{
+  const all=new Map([...original,...index.sights.map(p=>[p.id,p])]);
+  for(const [id,patch] of Object.entries(index.patches)){
+    if(!patch.sightIds) continue;
+    assert.equal(all.get(id).type,"prefecture");
+    assert.equal(new Set(patch.sightIds).size,patch.sightIds.length);
+    for(const sight of patch.sightIds)assert.ok(all.get(sight)?.type==="sight" && !index.aliases[sight],sight);
+  }
+  const wuhan=index.patches["cn-420100"].sightIds;
+  assert.ok(wuhan.length>=8);
+  assert.equal(all.get(wuhan[0]).name,"黄鹤楼");
+  assert.equal(all.get(wuhan[1]).name,"湖北省博物馆");
+  assert.ok(wuhan.every(id=>index.parents[id].prefectureId==="cn-420100"));
 });

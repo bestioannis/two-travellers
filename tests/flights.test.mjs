@@ -184,3 +184,27 @@ test("an uncataloged gateway groups co-terminal airports only in the same market
   });
   assert.equal(unrelated.codes.length, 0);
 });
+
+test("overseas route counts, arcs, list and airport pins all omit Chinese destinations; Chinese origins keep their global schedules", async (t) => {
+  const load = await fixtureNetwork(t);
+  const paris = { name: "Exemple", countryCode: "FR", lon: 2.3, lat: 48.5 };
+  const global = await load(paris, [], undefined);
+  assert(global.rows.some((row) => row.code === "HKG"));
+  const overseas = await load(paris, [], "world");
+  assert.deepEqual(overseas.counts, { domestic: 0, international: 0 });
+  const filtered = selectFlightRoutes(overseas, "international");
+  assert.deepEqual(
+    [
+      filtered.rows.length,
+      filtered.routes.features.length,
+      filtered.airports.features.length,
+    ],
+    [0, 0, 0],
+  );
+  const chongqing = await load(
+    { name: "重庆", countryCode: "CN", lon: 106.5, lat: 29.5 },
+    [],
+    "china",
+  );
+  assert.deepEqual(chongqing.counts, { domestic: 1, international: 1 });
+});
