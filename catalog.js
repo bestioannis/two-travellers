@@ -1,4 +1,4 @@
-// Keep legacy record IDs available in the journal while showing one marker per landmark.
+// Keep old record IDs accessible while showing one marker per landmark.
 export function combineCatalog(atlas, extra, localities) {
   const byId = new Map(
     [...atlas, ...extra, ...localities.sights].map((place) => [
@@ -29,29 +29,34 @@ export function combineCatalog(atlas, extra, localities) {
   }
   return [...byId.values()];
 }
+export function hasMark(record, status) {
+  if (!record) return false;
+  return (
+    record.status === status ||
+    record.previousMark?.status === status ||
+    (status === "visited" && !!record.visits?.length)
+  );
+}
 export function markedPlaces(profiles, aliases, actor = "all", status = "all") {
   const marks = Object.create(null);
   for (const [author, records] of Object.entries(profiles)) {
     if (actor !== "all" && author !== actor) continue;
-    for (const [source, record] of Object.entries(records)) {
-      const visited = record.status === "visited" || record.visits?.length > 0;
-      if (
-        (status === "visited" && !visited) ||
-        (status === "wish" && record.status !== "wish")
-      )
-        continue;
-      const value =
-        visited && record.status !== "visited" && status !== "wish"
-          ? { ...record, status: "visited" }
-          : record;
+    for (const [source, r] of Object.entries(records)) {
+      if (status !== "all" && !hasMark(r, status)) continue;
+      const visible =
+        status === "all"
+          ? hasMark(r, "visited")
+            ? "visited"
+            : "wish"
+          : status;
       const id = aliases[source] || source,
-        previous = marks[id];
+        old = marks[id];
       if (
-        !previous ||
-        (value.status === "visited" && previous.status !== "visited") ||
-        (value.status === previous.status && value.date > previous.date)
+        !old ||
+        (visible === "visited" && old.status !== "visited") ||
+        (old.status === visible && r.date > old.date)
       )
-        marks[id] = value;
+        marks[id] = r.status === visible ? r : { ...r, status: visible };
     }
   }
   return marks;

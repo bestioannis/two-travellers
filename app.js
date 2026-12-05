@@ -1,10 +1,6 @@
-import { mountTripEditor } from "./trip-editor.js";
-import {
-  catalogCoverage,
-  journalRows,
-  renderJournal,
-  renderStatistics,
-} from "./journal-stats.js";
+import { mountMarkPicker } from "./trip-editor.js";
+import { catalogCoverage, renderStatistics } from "./journal-stats.js";
+import { placeInScope } from "./county-map.js";
 import { combineCatalog, markedPlaces } from "./catalog.js";
 import { knownAirportCodes, routesForCity } from "./flights.js";
 import { airportLabel, createFlightPanel } from "./flight-panel.js";
@@ -13,6 +9,7 @@ const $ = (id) => document.getElementById(id);
 const paths = {
   bag: '<rect x="3" y="7" width="18" height="14" rx="3"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M7 8v12m10-12v12m-5-9 2 2-2 2-2-2z"/>',
   map: '<path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15m6-12v15"/>',
+  stack: '<path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
   book: '<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M9 3v18m3-13h5m-5 4h4"/>',
   chart: '<path d="M3 20h18M6 16v-5m6 5V4m6 12V8"/>',
   users:
@@ -33,7 +30,7 @@ const types = {
   country: "国家及地区",
   region: "省 / 州",
   city: "旅行城市",
-  prefecture: "地市及直辖县",
+  prefecture: "地级市",
   county: "区 / 县",
   sight: "主要景点",
 };
@@ -43,16 +40,7 @@ const titles = {
     "我们的旅行地图",
     "一起去过的地方，和下一次想抵达的远方。",
   ],
-  journal: [
-    "TRAVEL JOURNAL",
-    "足迹手记",
-    "翻看共同的回忆，也为下一趟旅行留个位置。",
-  ],
-  stats: [
-    "TRAVEL STATISTICS",
-    "旅行统计",
-    "数一数，我们一起走过了多大的世界。",
-  ],
+  stats: ["Muir & Nancy", "旅行统计", ""],
 };
 const esc = (v) =>
   String(v ?? "").replace(
@@ -91,7 +79,7 @@ let places = [],
   flightRequest = 0,
   layer = "country",
   selected = "",
-  filter = "timeline",
+  statusFilter = "all",
   page = "map";
 const S = window.TravelStore;
 let msgTimer;
@@ -146,14 +134,23 @@ function layers() {
   let keys =
     scope === "world"
       ? ["country", "city", "region"]
-      : ["prefecture", "county", "region", "sight", "city"];
+      : ["prefecture", "county", "region", "sight", "city", "country"];
   $("layer").innerHTML = keys
     .map((k) => '<option value="' + k + '">' + types[k] + "</option>")
     .join("");
   $("layer").value = layer;
+  $("layer").hidden = statusFilter !== "all";
+  $("search").placeholder =
+    scope === "china" ? "搜索中国地点或机场" : "搜索海外地点或机场";
   document
-    .querySelectorAll("[data-scope]")
-    .forEach((b) => b.classList.toggle("active", b.dataset.scope === scope));
+    .querySelectorAll("[data-status]")
+    .forEach((b) =>
+      b.setAttribute("aria-pressed", b.dataset.status === statusFilter),
+    );
+  document.querySelectorAll("[data-scope]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.scope === scope);
+    b.setAttribute("aria-pressed", String(b.dataset.scope === scope));
+  });
 }
 function mapUpdate() {
   controller?.update({
@@ -162,10 +159,36 @@ function mapUpdate() {
     transit,
     railway,
     basemap,
-    records: mapRecords(),
+    records: mapRecords(statusFilter),
+    statusFilter,
     recordsVersion: S.revision(),
     selected,
   });
+  filterFeedback();
+}
+document.querySelectorAll("[data-status]").forEach(
+  (b) =>
+    (b.onclick = () => {
+      closeFlights();
+      $("sheet").close();
+      $("results").hidden = true;
+      statusFilter = b.dataset.status;
+      selected = "";
+      layers();
+      mapUpdate();
+    }),
+);
+function filterFeedback() {
+  const info = $("map-filter-count");
+  info.hidden = statusFilter === "all";
+  if (info.hidden) return;
+  const n = Object.keys(mapRecords(statusFilter)).filter((id) => {
+    const p = byId.get(id);
+    return p && placeInScope(p, scope);
+  }).length;
+  info.textContent = n
+    ? n + " 个地点"
+    : "这里还没有" + (statusFilter === "wish" ? "想去" : "去过") + "的标记";
 }
 document.querySelectorAll("[data-scope]").forEach(
   (b) =>
@@ -223,7 +246,16 @@ $("reset").onclick = () => controller?.reset();
 function navigate() {
   const previousPage = page;
   page = location.hash.slice(1);
-  if (!Object.hasOwn(titles, page)) page = "map";
+  if (!Object.hasOwn(titles, page)) {
+    if (page) history.replaceState(null, "", "#map");
+    page = "map";
+  }
+  if (page === "stats" && previousPage !== "stats") {
+    statsScope = scope;
+    statsTextRevision = -1;
+    $("stat-filter").value = statusFilter;
+  }
+  if (page !== previousPage || page === "stats") $("map-settings").open = false;
   if (page !== previousPage) {
     closeFlights();
     $("sheet").close();
@@ -232,7 +264,7 @@ function navigate() {
   const [k, h, p] = titles[page];
   $("kicker").textContent = k;
   $("page-title").innerHTML = h + "<span>.</span>";
-  $("subtitle").textContent = p;
+  if (page === "map") $("subtitle").textContent = p;
   Object.keys(titles).forEach(
     (key) => ($(key + "-page").hidden = key !== page),
   );
@@ -255,7 +287,6 @@ function entry(p, r) {
     "</strong><small>" +
     esc([countryLabel(p), types[p.type], r.date].filter(Boolean).join(" · ")) +
     "</small>" +
-    esc(r.note.slice(0, 80)) +
     "</span>↗</button>"
   );
 }
@@ -268,16 +299,18 @@ function countryLabel(place) {
   return flag + " " + place.country;
 }
 function profiles() {
-  return { a: S.records("a"), b: S.records("b"), legacy: S.records("legacy") };
+  return { a: S.records("a"), b: S.records("b") };
 }
-let cachedMapRevision = -1,
-  cachedMapMarks;
-function mapRecords() {
+let cachedMapRevision = -1;
+const markCache = new Map();
+function mapRecords(status = "all") {
   if (cachedMapRevision !== S.revision()) {
-    cachedMapMarks = markedPlaces(profiles(), aliases);
+    markCache.clear();
     cachedMapRevision = S.revision();
   }
-  return cachedMapMarks;
+  if (!markCache.has(status))
+    markCache.set(status, markedPlaces(profiles(), aliases, "all", status));
+  return markCache.get(status);
 }
 const mapErrors = new Set();
 function openMap(id, options) {
@@ -287,7 +320,7 @@ function openMap(id, options) {
   } catch (err) {
     mapErrors.add(id);
     const root = $(id);
-    root.textContent = "地图暂时未能启动，仍可搜索地点和记录手记。";
+    root.textContent = "地图暂时未能启动，仍可搜索和标记地点。";
     const retry = document.createElement("button");
     retry.textContent = "重新打开地图";
     retry.className = "action";
@@ -337,8 +370,7 @@ function refreshStatsMap() {
   const matching = Object.fromEntries(
     Object.entries(marks).filter(
       ([id]) =>
-        catalog.byId.has(id) &&
-        (statsScope === "world" || catalog.byId.get(id).country === "中国"),
+        catalog.byId.has(id) && placeInScope(catalog.byId.get(id), statsScope),
     ),
   );
   statsController.update({
@@ -360,10 +392,11 @@ document.querySelectorAll("[data-stat-scope]").forEach(
   (b) =>
     (b.onclick = () => {
       statsScope = b.dataset.statScope;
-      refreshStatsMap();
+      refresh();
     }),
 );
-$("stat-filter").onchange = $("stat-member").onchange = refreshStatsMap;
+$("stat-filter").onchange = refresh;
+$("stat-member").onchange = refreshStatsMap;
 $("stats-plus").onclick = () => statsController?.zoom(1.55);
 $("stats-minus").onclick = () => statsController?.zoom(1 / 1.55);
 $("stats-reset").onclick = () => statsController?.reset();
@@ -371,33 +404,32 @@ function refresh() {
   if (!catalog) return;
   syncMapLifecycle();
   if (page === "map") mapUpdate();
-  if (page === "journal") {
-    document.querySelectorAll("[data-filter]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.filter === filter);
-      b.setAttribute("aria-pressed", b.dataset.filter === filter);
-    });
-    const query = $("journal-query").value,
-      member = $("journal-member").value;
-    const rows = journalRows(profiles(), byId, filter, member, query);
-    $("journal").innerHTML = renderJournal(
-      rows,
-      filter,
-      esc,
-      query.trim() || member !== "all",
-    );
-  }
   if (page === "stats") {
-    if (statsTextRevision !== S.revision()) {
+    const status = $("stat-filter").value,
+      summaryStatus = status === "wish" ? "wish" : "visited";
+    const statsKey = [S.revision(), statsScope, status].join("|");
+    if (statsTextRevision !== statsKey) {
       const stats = renderStatistics(
         catalog,
-        mapRecords(),
+        mapRecords(summaryStatus),
         profiles(),
         esc,
         aliases,
+        statsScope,
+        status,
       );
       $("stats").innerHTML = stats.summary;
       $("stats-breakdown").innerHTML = stats.details;
-      statsTextRevision = S.revision();
+      const scopedCount = (key) =>
+        Object.keys(mapRecords(key)).filter(
+          (id) => byId.has(id) && placeInScope(byId.get(id), statsScope),
+        ).length;
+      $("subtitle").textContent =
+        scopedCount("visited") +
+        " 个去过的地点 · " +
+        scopedCount("wish") +
+        " 个想去的地点";
+      statsTextRevision = statsKey;
     }
     refreshStatsMap();
   }
@@ -411,17 +443,9 @@ window.addEventListener("travelstore:change", () => {
     else updateSyncStatus();
   }
 });
-document.querySelectorAll("[data-filter]").forEach(
-  (b) =>
-    (b.onclick = () => {
-      filter = b.dataset.filter;
-      refresh();
-    }),
-);
-$("journal-query").oninput = $("journal-member").onchange = refresh;
-function countryJournal(p) {
+function countryMarks(p) {
   if (p.type !== "country") return "";
-  const records = Object.entries(mapRecords()).filter(([id]) => {
+  const records = Object.entries(mapRecords(statusFilter)).filter(([id]) => {
     const child = byId.get(id);
     return (
       child && child.type !== "country" && child.countryCode === p.countryCode
@@ -444,7 +468,7 @@ function countryJournal(p) {
     "</section>"
   );
 }
-function showPlace(sourceId, fly = false, moveCamera = true, author, visit) {
+function showPlace(sourceId, fly = false, moveCamera = true) {
   const id = aliases[sourceId] || sourceId;
   const p = byId.get(id);
   if (!p) return;
@@ -453,7 +477,9 @@ function showPlace(sourceId, fly = false, moveCamera = true, author, visit) {
   $("results").hidden = true;
   if (fly) {
     location.hash = "map";
-    scope = p.country === "中国" && p.type !== "country" ? "china" : "world";
+    scope = placeInScope(p, "china") ? "china" : "world";
+    if (statusFilter !== "all" && !mapRecords(statusFilter)[id])
+      statusFilter = "all";
     layer = p.tourist ? "city" : p.type;
     layers();
     navigate();
@@ -472,12 +498,14 @@ function showPlace(sourceId, fly = false, moveCamera = true, author, visit) {
     id,
     ...Object.keys(aliases).filter((key) => aliases[key] === id),
   ].filter((key) => saved[key]);
-  const entryId =
-    sourceId !== id || saved[id] || author ? sourceId : versions[0] || id;
+  const entryId = sourceId !== id || saved[id] ? sourceId : versions[0] || id;
   $("detail").innerHTML =
     '<div id="place-body"><h2>' +
     esc(p.name) +
     "</h2>" +
+    (p.mapAnchor
+      ? '<p class="pin-anchor">地图标记 · ' + esc(p.mapAnchor) + "</p>"
+      : "") +
     (versions.length > 1
       ? '<div class="merged-marks"><span>这个景点合并前的记录</span>' +
         versions
@@ -495,6 +523,7 @@ function showPlace(sourceId, fly = false, moveCamera = true, author, visit) {
         "</div>"
       : "") +
     '<section id="trip-editor"></section>' +
+    sightLinks(p) +
     (canFly
       ? '<section class="route-entry"><div class="route-entry-head"><b>直飞航线</b><span id="route-count" role="status">读取时刻表…</span></div><div class="route-buttons"><button type="button" data-open-routes="domestic" disabled>国内</button><button type="button" data-open-routes="international" disabled>国际及地区</button></div></section>'
       : "") +
@@ -502,14 +531,12 @@ function showPlace(sourceId, fly = false, moveCamera = true, author, visit) {
     btn("read-geo", "地理与历史") +
     btn("read-travel", "旅行指南") +
     "</div>" +
-    countryJournal(p) +
+    countryMarks(p) +
     '</div><div id="place-reader" hidden><button type="button" class="reader-back">‹ 返回地点</button><article></article></div>';
   $("sheet").scrollTop = 0;
-  editor = mountTripEditor($("trip-editor"), {
+  editor = mountMarkPicker($("trip-editor"), {
     placeId: entryId,
     store: S,
-    initialMember: author,
-    initialVisit: visit,
     notify,
   });
   $("detail")
@@ -521,12 +548,36 @@ function showPlace(sourceId, fly = false, moveCamera = true, author, visit) {
   for (const key of ["geo", "travel"])
     $("read-" + key).onclick = () => showReading(p, key, title);
 }
+function sightLinks(p) {
+  const sights = (p.sightIds || [])
+    .map((id) => byId.get(aliases[id] || id))
+    .filter(Boolean);
+  if (!sights.length) return "";
+  return (
+    '<section class="sight-links"><h3>主要景点</h3><div>' +
+    sights
+      .map(
+        (s) =>
+          '<button data-place="' +
+          esc(s.id) +
+          '">' +
+          esc(s.name) +
+          ' <span aria-hidden="true">↗</span></button>',
+      )
+      .join("") +
+    "</div></section>"
+  );
+}
 async function prepareRoutes(place) {
   const token = ++flightRequest;
   const count = $("route-count");
   const buttons = [...document.querySelectorAll("[data-open-routes]")];
   try {
-    const network = await routesForCity(place, places);
+    const network = await routesForCity(
+      place,
+      places,
+      placeInScope(place, "china") ? "china" : "world",
+    );
     if (token !== flightRequest || !count.isConnected) return;
     count.textContent =
       network.origins.features.map(airportLabel).join(" / ") || "暂无匹配机场";
@@ -539,7 +590,7 @@ async function prepareRoutes(place) {
         network.counts[mode];
       button.onclick = () => {
         $("sheet").close();
-        scope = "world";
+        scope = placeInScope(place, "china") ? "china" : "world";
         layer = "city";
         location.hash = "map";
         layers();
@@ -600,6 +651,7 @@ async function showReading(place, key, label) {
       );
     cite(place.tipSourceLabel || "旅行提示来源", place.tipSource);
     cite("地点背景来源", place.contextUrl || place.sourceUrl);
+    cite("地图标记位置", place.coordinateSource);
     cite("遗产资料来源", place.heritageUrl);
     if (!refs.length) cite("目的地资料来源", place.guideUrl || place.wiki);
     article.innerHTML =
@@ -627,14 +679,8 @@ async function showReading(place, key, label) {
 }
 document.body.addEventListener("click", (e) => {
   const b = e.target.closest("[data-place]");
-  if (b)
-    showPlace(
-      b.dataset.place,
-      true,
-      true,
-      b.dataset.author,
-      b.hasAttribute("data-entry") ? b.dataset.entry || "main" : undefined,
-    );
+  if (b) showPlace(b.dataset.place, true);
+  if (!e.target.closest(".map-settings")) $("map-settings").open = false;
   if (!e.target.closest(".search-wrap")) $("results").hidden = true;
 });
 function search() {
@@ -643,11 +689,14 @@ function search() {
     $("results").hidden = true;
     return;
   }
-  const saved = mapRecords();
+  const saved = mapRecords(statusFilter);
   const rows = places
     .filter(
       (p) =>
-        p.lookup.includes(q) && (p.type !== "city" || p.tourist || saved[p.id]),
+        placeInScope(p, scope) &&
+        (statusFilter === "all" || saved[p.id]) &&
+        p.lookup.includes(q) &&
+        (p.type !== "city" || p.tourist || saved[p.id]),
     )
     .sort(
       (a, b) =>
@@ -706,7 +755,7 @@ function account() {
   accountEmail = a.email;
   if (!$("sheet").open || !$("account-msg")) showSheet("SHARED PASSPORT");
   $("detail").innerHTML =
-    "<h2>双人空间</h2><p>" +
+    '<div class="account-intro"><img src="travel-pals.png" alt="" width="94" height="64"><div><h2>双人空间</h2><p>Muir &amp; Nancy</p></div></div><p>' +
     esc(a.email || "本机旅行护照") +
     "</p>" +
     (a.email
@@ -716,8 +765,8 @@ function account() {
         "</div>"
       : a.configured
         ? '<form id="loginForm"><label for="email">邮箱</label><input id="email" required type="email" autocomplete="username"><label for="password">密码</label><input id="password" required type="password" autocomplete="current-password"><div class="actions"><button class="action primary">登录并同步</button></div></form>'
-        : "<p>当前记录保存在这台设备。连接项目的 Supabase 后，两个人可用各自的账号登录，共享标记和手记。</p>") +
-    '<h3>个人数据存在哪里？</h3><p>用 iPhone 的 Safari 打开时，标记、日期和手记存在这台手机的 Safari「网站数据」里。关闭网页后仍会保留。要看占用空间，可到「设置 → App → Safari → 高级 → 网站数据」搜索 bestioannis.github.io。显示的大小包含离线地图和网页缓存。它们不会提交到 GitHub，也不会自动生成「文件」中的文档。清除网站数据可能删除记录，想留一份独立文件可点「导出备份」。街道底图按当前视野从 OpenFreeMap 加载公开图块。请求中只有地图区域，不包含手记、日期或标记状态。开通同步并登录后，记录也会保存在你们的 Supabase 数据库，仅两位获准成员可通过应用访问。GitHub 公开托管网页代码和地图资料。导出的备份由你保管。</p><h3>备份与恢复</h3><p>导出 JSON 可留存整本护照。导入会合并地点，相同旅行者和地点使用备份中的记录。旧版备份会保留在「旧版记录」中。</p><div class="actions">' +
+        : "<p>当前记录保存在这台设备。连接项目的 Supabase 后，两个人可用各自的账号登录，同步地图标记。</p>") +
+    '<h3>个人数据存在哪里？</h3><p>用 iPhone 的 Safari 打开时，两人的地点标记和旧版记录存在这台手机的 Safari「网站数据」里。关闭网页后仍会保留。要看占用空间，可到「设置 → App → Safari → 高级 → 网站数据」搜索 bestioannis.github.io。显示的大小包含离线地图和网页缓存。它们不会提交到 GitHub，也不会自动生成「文件」中的文档。清除网站数据可能删除记录，想留一份独立文件可点「导出备份」。街道底图按当前视野从 OpenFreeMap 加载公开图块。请求中只有地图区域，不会附带个人记录。开通同步并登录后，记录也会保存在你们的 Supabase 数据库，仅两位获准成员可通过应用访问。GitHub 公开托管网页代码和地图资料。导出的备份由你保管。</p><h3>备份与恢复</h3><p>导出 JSON 可保存两人的标记及旧版记录。导入会合并地点，相同旅行者和地点使用备份中的记录。旧版共同标记会归入 Muir，原有日期和文字也会随备份保留。</p><div class="actions">' +
     btn("export", "导出备份") +
     btn("import", "导入备份") +
     '</div><input type="file" accept=".json,application/json" id="file" hidden><p id="account-msg" role="status"></p><h3>装到 iPhone</h3><p>在 Safari 打开网站，点分享菜单，选择「添加到主屏幕」。</p><p><a href="SOURCES.md" target="_blank" rel="noopener">地图与目的地资料来源 ↗</a></p>';

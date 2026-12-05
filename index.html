@@ -7,10 +7,13 @@
       name="viewport"
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
-    <meta name="theme-color" content="#f7f6ef" />
+    <meta name="theme-color" content="#fff4df" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="description" content="两个人的旅行地图、心愿清单和足迹手记" />
+    <meta
+      name="description"
+      content="Muir 和 Nancy 的旅行地图、心愿清单和足迹统计"
+    />
     <title>双人旅图 · Two Travellers</title>
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="assets/icon-192.png" />
@@ -24,16 +27,15 @@
     <header>
       <div class="header-inner">
         <a class="brand" href="#map"
-          ><span class="brand-icon" data-i="bag"></span
-          ><span>双人旅图<small>TWO TRAVELLERS</small></span></a
+          ><span class="brand-icon"
+            ><img src="travel-pals.png" alt="" width="54" height="38" /></span
+          ><span>双人旅图<small>Muir &amp; Nancy</small></span></a
         >
         <nav aria-label="主导航">
           <a href="#map" data-page="map"><i data-i="map"></i>旅行地图</a
-          ><a href="#journal" data-page="journal"
-            ><i data-i="book"></i>足迹手记</a
           ><a href="#stats" data-page="stats"><i data-i="chart"></i>旅行统计</a>
         </nav>
-        <button id="account" class="account">
+        <button id="account" class="account" aria-label="双人空间">
           <i data-i="users"></i><span>双人空间</span>
         </button>
       </div>
@@ -42,9 +44,16 @@
       <div class="title-line">
         <div>
           <div class="kicker">
-            <span></span><b id="kicker">OUR TRAVEL ATLAS</b>
+            <b id="kicker">Muir &amp; Nancy</b>
           </div>
           <h1 id="page-title">我们的旅行地图<span>.</span></h1>
+          <img
+            class="stat-mascot"
+            src="travel-pals.png"
+            alt=""
+            width="180"
+            height="120"
+          />
           <p id="subtitle">一起去过的地方，和下一次想抵达的远方。</p>
         </div>
         <div class="search-wrap">
@@ -64,28 +73,49 @@
           <article class="map-card">
             <div class="map-head">
               <div class="scope">
-                <button data-scope="world">世界</button
+                <button data-scope="world">海外</button
                 ><button data-scope="china">中国</button>
               </div>
-              <button type="button" id="transit" aria-pressed="true">
-                地铁 / 轻轨
-              </button>
-              <button
-                id="railway"
-                type="button"
-                aria-label="显示普通铁路"
-                aria-pressed="false"
-              >
-                铁路
-              </button>
-              <select id="basemap" aria-label="底图样式">
-                <option value="satellite">卫星</option>
-                <option value="normal">地图</option>
-              </select>
               <select id="layer" aria-label="地图标记层级"></select>
+              <details id="map-settings" class="map-settings">
+                <summary><i data-i="stack"></i>图层</summary>
+                <div class="settings-menu">
+                  <label for="basemap">底图</label
+                  ><select id="basemap" aria-label="底图样式">
+                    <option value="satellite">卫星</option>
+                    <option value="normal">地图</option>
+                  </select>
+                  <button type="button" id="transit" aria-pressed="true">
+                    地铁 / 轻轨
+                  </button>
+                  <button
+                    type="button"
+                    id="railway"
+                    aria-label="显示普通铁路"
+                    aria-pressed="false"
+                  >
+                    铁路
+                  </button>
+                </div>
+              </details>
             </div>
             <div class="canvas-frame">
               <div id="atlas" aria-label="可交互旅行地图"></div>
+              <div class="map-mark-tools">
+                <div
+                  class="status-switch"
+                  role="group"
+                  aria-label="显示哪些地点"
+                >
+                  <button data-status="all" aria-pressed="true">全部</button
+                  ><button data-status="visited" aria-pressed="false">
+                    <i aria-hidden="true">✓</i> 去过</button
+                  ><button data-status="wish" aria-pressed="false">
+                    <i aria-hidden="true">♡</i> 想去
+                  </button>
+                </div>
+                <span id="map-filter-count" role="status" hidden></span>
+              </div>
               <section
                 id="flight-panel"
                 class="flight-panel"
@@ -150,38 +180,27 @@
           </article>
         </div>
       </section>
-      <section id="journal-page" hidden>
-        <div class="journal-tools">
-          <div class="filters" aria-label="手记类型">
-            <button data-filter="timeline">时间轴</button
-            ><button data-filter="wish">心愿单</button
-            ><button data-filter="unwritten">待写手记</button>
-          </div>
-          <div class="journal-search">
-            <input
-              id="journal-query"
-              type="search"
-              placeholder="搜索地点、日期或手记内容"
-              aria-label="搜索手记全文"
-            /><select id="journal-member" aria-label="按旅行者查找手记">
-              <option value="all">全部旅行者</option>
-              <option value="a">旅行者 A</option>
-              <option value="b">旅行者 B</option>
-              <option value="legacy">旧版记录</option>
-            </select>
-          </div>
-        </div>
-        <div id="journal"></div>
-      </section>
       <section id="stats-page" hidden>
+        <div class="stat-controls">
+          <div class="scope" role="group" aria-label="统计范围">
+            <button data-stat-scope="world">海外</button
+            ><button data-stat-scope="china">中国</button>
+          </div>
+          <select id="stat-filter" aria-label="筛选标记状态">
+            <option value="all">全部标记</option>
+            <option value="visited">只看去过</option>
+            <option value="wish">只看想去</option>
+          </select>
+        </div>
         <div id="stats"></div>
         <article class="map-card stats-map-card">
           <div class="map-head">
             <h2>足迹地图</h2>
-            <div class="scope">
-              <button data-stat-scope="world">世界</button
-              ><button data-stat-scope="china">中国</button>
-            </div>
+            <select id="stat-member" aria-label="足迹地图旅行者">
+              <option value="all">两人全部</option>
+              <option value="a">Muir</option>
+              <option value="b">Nancy</option>
+            </select>
           </div>
           <div class="canvas-frame">
             <div id="stats-atlas" aria-label="旅行记录分布地图"></div>
@@ -193,17 +212,7 @@
           </div>
           <div class="legend">
             <span><em class="dot visited"></em>去过</span
-            ><span><em class="dot wish"></em>想去</span
-            ><select id="stat-member" aria-label="足迹地图旅行者">
-              <option value="all">两人全部</option>
-              <option value="a">旅行者 A</option>
-              <option value="b">旅行者 B</option>
-              <option value="legacy">旧版记录</option></select
-            ><select id="stat-filter" aria-label="筛选地图上的记录">
-              <option value="all">全部记录</option>
-              <option value="visited">只看去过</option>
-              <option value="wish">只看想去</option>
-            </select>
+            ><span><em class="dot wish"></em>想去</span>
           </div>
           <p id="stat-empty" class="stats-hint"></p>
         </article>

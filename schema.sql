@@ -46,8 +46,8 @@ end $$;
 revoke all on function public.travel_apply(jsonb) from public, anon, authenticated;
 grant execute on function public.travel_apply(jsonb) to authenticated;
 
--- V2 uses one independently merged row per person and journal entry. The old
--- shared mark stays unassigned until a traveller records their own status.
+-- V2 uses one independently merged row per historical source and entry.
+-- The member column preserves the wire key used by clients with queued edits.
 create table if not exists public.travel_entries (
   row_id bigint generated always as identity unique,
   place_id text collate "C" not null check (char_length(place_id) between 1 and 240),
@@ -67,6 +67,22 @@ grant select on public.travel_entries to authenticated;
 drop policy if exists travel_entries_read on public.travel_entries;
 create policy travel_entries_read on public.travel_entries for select to authenticated
   using (exists(select from public.travel_members where user_id = (select auth.uid())));
+
+-- Materialize the current owner separately from the historical row key. Muir
+-- owns all old shared marks and visits. Two source rows at the same place
+-- remain independently editable, including when an older client reconnects.
+alter table public.travel_entries
+  add column if not exists owner text generated always as
+    (case when member = 'legacy' then 'a' else member end) stored,
+  add column if not exists owner_entry_id text generated always as
+    (case when member = 'legacy' then 'shared/' || entry_id else entry_id end) stored;
+create unique index if not exists travel_entries_by_owner
+  on public.travel_entries (place_id, owner, owner_entry_id);
+create or replace view public.travel_marks with (security_invoker = true) as
+  select row_id,place_id,owner as member,owner_entry_id as entry_id,status,note,date,stamp
+  from public.travel_entries;
+revoke all on public.travel_marks from public, anon, authenticated;
+grant select on public.travel_marks to authenticated;
 
 -- Existing V1 clients may still have queued edits when the project migrates.
 create or replace function public.travel_mirror_legacy()
@@ -105,8 +121,7 @@ begin
     on conflict (place_id,member,entry_id) do update set
       status=excluded.status,note=excluded.note,date=excluded.date,stamp=excluded.stamp
       where excluded.stamp > e.stamp;
-  -- V1 reads only unassigned shared marks. Never mirror a person's private
-  -- row into the shared V1 record.
+  -- V1 can edit its original row under Muir. Keep other entries independent.
   insert into public.travel_places as p (place_id,status,note,date,stamp)
     select place_id,status,note,date,stamp from jsonb_to_recordset(changes)
       as incoming(place_id text,member text,entry_id text,status text,note text,date text,stamp text)

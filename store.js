@@ -50,7 +50,11 @@
   function namespace(s = session()) {
     return s ? prefix + url + "/" + s.id : guest;
   }
-  const members = ["a", "b", "legacy"];
+  const members = ["a", "b"];
+  // A second independent mark keeps an existing Muir record and a former
+  // shared record at the same place, including wishes which are not visits.
+  const sharedPrefix = "shared/";
+  const sharedMark = sharedPrefix + "mark";
   const primary = "mark";
   const stampPattern =
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z_[a-f\d-]{36}$/;
@@ -67,24 +71,68 @@
     return rowKey(row.member, row.place_id, row.entry_id);
   }
   function freshSnapshot() {
-    return { version: 2, rows: {}, pending: {}, lastSync: "" };
+    return { version: 3, rows: {}, pending: {}, lastSync: "" };
   }
+  function ownedRow(row) {
+    return row.member === "legacy"
+      ? { ...row, member: "a", entry_id: sharedPrefix + row.entry_id }
+      : row;
+  }
+  // The wire format remains compatible with installations running V2 SQL.
+  function wireRow(row) {
+    return row.member === "a" && row.entry_id.startsWith(sharedPrefix)
+      ? {
+          ...row,
+          member: "legacy",
+          entry_id: row.entry_id.slice(sharedPrefix.length),
+        }
+      : row;
+  }
+  function mergeOlderStorage(ns, data) {
+    let edited = false;
+    const v2 = read(ns + "/v2", null);
+    const v1 = read(ns, null);
+    for (const [old, memberAware] of [
+      [v1, false],
+      [v2, true],
+    ]) {
+      if (!old) continue;
+      for (const source of Object.values(old.rows || {})) {
+        const wire = memberAware
+          ? source
+          : { ...source, member: "legacy", entry_id: primary };
+        const row = ownedRow(wire),
+          key = rowIdentity(row);
+        if (data.rows[key] && data.rows[key].stamp >= row.stamp) continue;
+        data.rows[key] = row;
+        delete data.pending[key];
+        const previousKey = memberAware ? rowIdentity(wire) : source.place_id;
+        if (old.pending?.[previousKey]) data.pending[key] = row.stamp;
+        edited = true;
+      }
+      if ((old.lastSync || "") > data.lastSync) data.lastSync = old.lastSync;
+    }
+    return edited;
+  }
+  const scheduledUpgrades = new Set();
   function snapshot(ns = namespace(), reread = false) {
     if (!reread && cache.has(ns)) return cache.get(ns);
-    let data = read(ns + "/v2", null);
-    if (!data) {
-      data = freshSnapshot();
-      // V1 stored one shared record per place. Its author cannot be inferred.
-      const old = read(ns, null);
-      if (old) {
-        for (const row of Object.values(old.rows || {})) {
-          const migrated = { ...row, member: "legacy", entry_id: primary };
-          const key = rowIdentity(migrated);
-          data.rows[key] = migrated;
-          if (old.pending?.[row.place_id]) data.pending[key] = migrated.stamp;
-        }
-        data.lastSync = old.lastSync || "";
-      }
+    const stored = read(ns + "/v3", null);
+    const data = stored || freshSnapshot();
+    // An older tab can still edit V1 or V2. Inspect those keys at startup and
+    // on storage changes; per-row stamps also protect later V3 deletions.
+    if (
+      (!stored || !cache.has(ns) || scheduledUpgrades.has(ns)) &&
+      mergeOlderStorage(ns, data) &&
+      !scheduledUpgrades.has(ns)
+    ) {
+      scheduledUpgrades.add(ns);
+      // First-paint reads are synchronous. Re-read under the editing lock
+      // before persisting in case another tab wrote in the meantime.
+      Promise.resolve()
+        .then(() => update(ns, () => false))
+        .catch(() => {})
+        .finally(() => scheduledUpgrades.delete(ns));
     }
     cache.set(ns, data);
     return data;
@@ -99,7 +147,7 @@
       const data = snapshot(ns, true);
       const result = fn(data);
       try {
-        write(ns + "/v2", data);
+        write(ns + "/v3", data);
       } catch (error) {
         cache.delete(ns);
         invalidate();
@@ -158,13 +206,25 @@
   function visitFields(value) {
     return validate({ ...value, status: "visited" });
   }
+  function isVisitId(id) {
+    return (
+      typeof id === "string" &&
+      eventPattern.test(
+        id.startsWith(sharedPrefix) ? id.slice(sharedPrefix.length) : id,
+      )
+    );
+  }
   function recordFields(value) {
     const main = validate(value);
+    if (value.sharedMain === true) main.sharedMain = true;
+    if (Object.hasOwn(value, "previousMark"))
+      main.previousMark =
+        value.previousMark === null ? null : validate(value.previousMark);
     if (value.visits === undefined) return main;
     if (!Array.isArray(value.visits)) throw new Error("重访记录格式无效。");
     const seen = new Set();
     main.visits = value.visits.map((v) => {
-      if (!v || !eventPattern.test(v.id) || seen.has(v.id))
+      if (!v || !isVisitId(v.id) || seen.has(v.id))
         throw new Error("重访编号无效或重复。");
       seen.add(v.id);
       const { date, note } = visitFields(v);
@@ -202,31 +262,70 @@
     if (queue) data.pending[key] = stamp;
     return true;
   }
-  function putRecord(data, id, actor, value, queue) {
-    let edited = setRow(data, id, actor, primary, value, queue);
-    // Reconcile appended visits only on an explicit full restore or removal.
+  function liveRow(data, actor, id, entryId) {
+    const r = data.rows[rowKey(actor, id, entryId)];
+    return r && r.status !== "deleted" ? r : null;
+  }
+  function mainEntry(data, actor, id) {
+    return actor === "a" &&
+      !liveRow(data, actor, id, primary) &&
+      liveRow(data, actor, id, sharedMark)
+      ? sharedMark
+      : primary;
+  }
+  function putRecord(data, id, actor, value, queue, source) {
+    const oldShared = source === "legacy";
+    const hasPrevious = value && Object.hasOwn(value, "previousMark");
+    let mainId = mainEntry(data, actor, id);
+    if (oldShared || (value?.sharedMain && actor === "a")) mainId = sharedMark;
+    else if (source || value?.previousMark) mainId = primary;
+    let edited = setRow(data, id, actor, mainId, value, queue);
+    if (actor === "a") {
+      if (!value || (hasPrevious && mainId === primary)) {
+        if (
+          setRow(
+            data,
+            id,
+            actor,
+            sharedMark,
+            value?.previousMark || null,
+            queue,
+          )
+        )
+          edited = true;
+      } else if (source === "v3" && mainId === sharedMark) {
+        if (setRow(data, id, actor, primary, null, queue)) edited = true;
+      }
+    }
     if (value && !value.visits) return edited;
-    const keep = new Set();
+    const keep = new Set([primary, sharedMark]);
     for (const visit of value?.visits || []) {
-      keep.add(visit.id);
-      if (setRow(data, id, actor, visit.id, visitFields(visit), queue))
+      const entryId = oldShared ? sharedPrefix + visit.id : visit.id;
+      keep.add(entryId);
+      if (setRow(data, id, actor, entryId, visitFields(visit), queue))
         edited = true;
     }
     for (const old of Object.values(data.rows)) {
       if (
-        old.member === actor &&
-        old.place_id === id &&
-        old.entry_id !== primary &&
-        !keep.has(old.entry_id) &&
-        old.status !== "deleted"
-      ) {
-        if (setRow(data, id, actor, old.entry_id, null, queue)) edited = true;
-      }
+        old.member !== actor ||
+        old.place_id !== id ||
+        keep.has(old.entry_id) ||
+        old.status === "deleted"
+      )
+        continue;
+      // A V2 backup may contain A and the former shared member separately.
+      if (
+        (oldShared || source === "v2") &&
+        old.entry_id.startsWith(sharedPrefix) !== oldShared
+      )
+        continue;
+      if (setRow(data, id, actor, old.entry_id, null, queue)) edited = true;
     }
     return edited;
   }
   function records(actor) {
     const ns = namespace();
+    if (actor === "legacy") return Object.create(null);
     if (actor !== undefined && !members.includes(actor))
       throw new Error("未知旅行者。");
     if (!viewCache || viewCache.ns !== ns) {
@@ -242,12 +341,18 @@
           note: "",
           visits: [],
         });
-        if (row.entry_id === primary) {
-          Object.assign(record, {
-            status: row.status,
-            date: row.date,
-            note: row.note,
-          });
+        if (row.entry_id === primary || row.entry_id === sharedMark) {
+          const data = snapshot(ns);
+          const { status, date, note } = row;
+          if (
+            row.entry_id === sharedMark &&
+            liveRow(data, "a", row.place_id, primary)
+          )
+            record.previousMark = { status, date, note };
+          else {
+            Object.assign(record, { status, date, note });
+            if (row.entry_id === sharedMark) record.sharedMain = true;
+          }
         } else {
           record.visits.push({
             id: row.entry_id,
@@ -294,7 +399,14 @@
     checkTarget(id, actor);
     const clean = value === null ? null : recordFields(value);
     const ns = namespace();
-    await update(ns, (d) => putRecord(d, id, actor, clean, ns !== guest));
+    await update(ns, (d) => {
+      const current = liveRow(d, actor, id, mainEntry(d, actor, id));
+      if (clean && current) {
+        if (!Object.hasOwn(value, "note")) clean.note = current.note;
+        if (!Object.hasOwn(value, "date")) clean.date = current.date;
+      }
+      return putRecord(d, id, actor, clean, ns !== guest);
+    });
     schedule();
   }
   async function addVisit(id, value, actor = member()) {
@@ -303,13 +415,14 @@
     const visitId = crypto.randomUUID(),
       ns = namespace();
     await update(ns, (d) => {
-      const old = d.rows[rowKey(actor, id, primary)];
+      const mainId = mainEntry(d, actor, id);
+      const old = d.rows[rowKey(actor, id, mainId)];
       if (!old || old.status !== "visited") {
         setRow(
           d,
           id,
           actor,
-          primary,
+          mainId,
           { status: "visited", date: old?.date || "", note: old?.note || "" },
           ns !== guest,
         );
@@ -321,7 +434,7 @@
   }
   async function saveVisit(id, visitId, value, actor = member()) {
     checkTarget(id, actor);
-    if (!eventPattern.test(visitId)) throw new Error("重访编号无效。");
+    if (!isVisitId(visitId)) throw new Error("重访编号无效。");
     const clean = value === null ? null : visitFields(value);
     const ns = namespace();
     await update(ns, (d) => {
@@ -336,7 +449,7 @@
     return JSON.stringify(
       {
         format: "two-travellers",
-        version: 2,
+        version: 3,
         exportedAt: new Date().toISOString(),
         profiles,
       },
@@ -354,25 +467,53 @@
     } catch {
       throw new Error("无法读取备份文件。");
     }
-    if (b?.format !== "two-travellers" || ![1, 2].includes(b.version))
+    if (b?.format !== "two-travellers" || ![1, 2, 3].includes(b.version))
       throw new Error("需要双人地图导出的 JSON 备份。");
     const profiles = b.version === 1 ? { legacy: b.records } : b.profiles;
     if (!plainObject(profiles) || !Object.keys(profiles).length)
       throw new Error("备份格式无效。");
     const entries = [];
     for (const [actor, rows] of Object.entries(profiles)) {
-      if (!members.includes(actor) || !plainObject(rows))
+      if (
+        !(members.includes(actor) || (b.version < 3 && actor === "legacy")) ||
+        !plainObject(rows)
+      )
         throw new Error("备份包含无效的旅行者或记录。");
       for (const [id, r] of Object.entries(rows)) {
-        checkTarget(id, actor);
-        entries.push([id, actor, recordFields(r)]);
+        const owner = actor === "legacy" ? "a" : actor;
+        checkTarget(id, owner);
+        const record = recordFields(r);
+        if (
+          b.version < 3 &&
+          record.visits?.some((v) => !eventPattern.test(v.id))
+        )
+          throw new Error("旧备份中的重访编号无效。");
+        if (
+          owner === "b" &&
+          (record.sharedMain ||
+            record.previousMark ||
+            record.visits?.some((v) => v.id.startsWith(sharedPrefix)))
+        )
+          throw new Error("备份中的旅行者编号无效。");
+        if (b.version === 3) {
+          if (record.sharedMain && record.previousMark)
+            throw new Error("备份包含冲突的标记。");
+          record.previousMark ??= null;
+          record.visits ??= [];
+        }
+        entries.push([
+          id,
+          owner,
+          record,
+          b.version === 3 ? "v3" : actor === "legacy" ? "legacy" : "v2",
+        ]);
       }
     }
     const ns = namespace();
     await update(ns, (d) => {
       let edited = false;
-      for (const [id, actor, value] of entries)
-        if (putRecord(d, id, actor, value, ns !== guest)) edited = true;
+      for (const [id, actor, value, source] of entries)
+        if (putRecord(d, id, actor, value, ns !== guest, source)) edited = true;
       return edited;
     });
     schedule();
@@ -491,6 +632,7 @@
         write(sessionKey, s);
         localStorage.removeItem(guest);
         localStorage.removeItem(guest + "/v2");
+        localStorage.removeItem(guest + "/v3");
         localStorage.removeItem(guest + "/member");
         cache.delete(guest);
         invalidate();
@@ -521,7 +663,7 @@
     for (let start = 0; start < edits.length; start += 100) {
       const batch = edits.slice(start, start + 100);
       await api("/rest/v1/rpc/travel_apply_entries", (await fresh(id)).access, {
-        changes: batch,
+        changes: batch.map(wireRow),
       });
       await update(ns, (d) => {
         for (const r of batch) {
@@ -547,11 +689,12 @@
       if (!page.length) break;
       await update(ns, (d) => {
         let edited = false;
-        for (const { row_id: unused, ...r } of page) {
+        for (const { row_id: unused, ...raw } of page) {
+          const r = ownedRow(raw);
           if (
             !safeId(r.place_id) ||
             !members.includes(r.member) ||
-            !(r.entry_id === primary || eventPattern.test(r.entry_id)) ||
+            !(raw.entry_id === primary || eventPattern.test(raw.entry_id)) ||
             !stampPattern.test(r.stamp)
           )
             throw new Error("云端记录格式无效。");

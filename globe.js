@@ -5,6 +5,14 @@ import {
   containsBounds,
   intersectsBounds,
   createCountyCache,
+  inRing,
+  createScopeIndex,
+  splitRailByScope,
+  placeInScope,
+  visiblePlaces,
+  isProvinceOverview,
+  prefectureDetailZoom,
+  countyDetailZoom,
 } from "./county-map.js";
 import * as maplibregl from "./maplibre-gl.mjs";
 const collection = (features) => ({ type: "FeatureCollection", features });
@@ -49,7 +57,10 @@ const offlineTileJSON =
       maxzoom: 0,
     }),
   );
-const normalLayers = await getJSON("./normal-style.json");
+const [normalLayers, coastalRegions] = await Promise.all([
+  getJSON("./normal-style.json"),
+  getJSON("./china-coasts.json"),
+]);
 // MapLibre 6 rasterizes all glyphs locally when a style omits the glyph URL.
 const font = ["system-ui", "PingFang SC", "Noto Sans CJK SC", "sans-serif"];
 // The existing atlas stores actual coordinates as longitude+180, 90-latitude.
@@ -75,22 +86,10 @@ function geometry(path) {
         0,
       ),
     );
-  const contains = (p, r) => {
-    let inside = false;
-    for (let i = 0, j = r.length - 1; i < r.length; j = i++)
-      if (
-        r[i][1] > p[1] !== r[j][1] > p[1] &&
-        p[0] <
-          ((r[j][0] - r[i][0]) * (p[1] - r[i][1])) / (r[j][1] - r[i][1]) +
-            r[i][0]
-      )
-        inside = !inside;
-    return inside;
-  };
   rings.sort((a, b) => area(b) - area(a));
   const polygons = [];
   for (const ring of rings) {
-    const parent = polygons.find((p) => contains(ring[0], p[0]));
+    const parent = polygons.find((p) => inRing(ring[0], p[0]));
     if (parent) parent.push(ring);
     else polygons.push([ring]);
   }
@@ -170,6 +169,7 @@ function mount(root, { places, onSelect, stats = false, view }) {
       scope: view?.scope === "china" ? "china" : "world",
       layer: stats ? "records" : "country",
       records: {},
+      statusFilter: "all",
       selected: "",
       transit: !stats,
       railway: false,
@@ -193,12 +193,7 @@ function mount(root, { places, onSelect, stats = false, view }) {
     coarse = new Map(),
     fine = new Map(),
     metroFiles = new Map();
-  const countyOverviewZoom = 4.5;
-  const provinceIds = new Set(
-    places
-      .filter((p) => /^cn-\d{2}0000$/.test(p.id) && p.type === "region")
-      .map((p) => p.id),
-  );
+
   let countyViewport = null,
     viewportVersion = 0,
     pendingCountyFrame = 0;
@@ -219,7 +214,17 @@ function mount(root, { places, onSelect, stats = false, view }) {
     if (!coarse.has(p.id)) coarse.set(p.id, geometry(p.path));
     return fine.get(p.id) || coarse.get(p.id);
   }
-  const touristIds = new Set(places.filter((p) => p.tourist).map((p) => p.id));
+  const chinaCountry = shape(byId.get("country-CN"));
+  const chinaBoundary = chinaCountry && {
+    type: "MultiPolygon",
+    coordinates: [...chinaCountry.coordinates, ...coastalRegions.coordinates],
+  };
+  const geography = createScopeIndex(chinaBoundary);
+  const boxScope = (box) =>
+    geography.point([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]);
+  let sourceScope = "";
+  const markedOnly = () =>
+    state.layer === "records" || state.statusFilter !== "all";
   const style = {
     version: 8,
     projection: { type: "globe" },
@@ -731,8 +736,8 @@ function mount(root, { places, onSelect, stats = false, view }) {
     map = new maplibregl.Map({
       container: root,
       style,
-      center: view?.center || [105, 25],
-      zoom: view?.zoom ?? (stats ? 0.7 : 1.5),
+      center: view?.center || (state.scope === "china" ? [104, 35] : [15, 30]),
+      zoom: view?.zoom ?? (state.scope === "china" ? 2.5 : 0.8),
       maxZoom: 19,
       minZoom: 0,
       maxPitch: 0,
@@ -778,16 +783,20 @@ function mount(root, { places, onSelect, stats = false, view }) {
   countyNote.append(countyMessage, retryCounty);
   root.append(countyNote);
   function updateCountyNotice() {
-    const overview = map.getZoom() < countyOverviewZoom;
+    const overview = isProvinceOverview(state.layer, map.getZoom());
     const status = counties.status();
     countyNote.hidden =
       offline ||
       flightView ||
-      state.layer !== "county" ||
+      markedOnly() ||
+      (state.layer !== "county" &&
+        !(state.layer === "prefecture" && overview)) ||
       (!overview && status === "ready");
     if (countyNote.hidden) return;
     countyMessage.textContent = overview
-      ? "点选省份或放大地图，展开区县"
+      ? state.layer === "prefecture"
+        ? "点选省份或放大地图，展开地级市"
+        : "点选省份或放大地图，展开区县"
       : status === "error"
         ? "部分区县边界暂时无法载入，可点选地名标记"
         : "正在载入区县边界…";
@@ -845,43 +854,68 @@ function mount(root, { places, onSelect, stats = false, view }) {
   const reduced = () =>
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   function listed() {
-    const overview = map.getZoom() < countyOverviewZoom;
-    const candidates =
-      state.layer === "records"
-        ? Object.keys(state.records)
-            .map((id) => byId.get(id))
-            .filter(Boolean)
-        : places;
-    return candidates.filter((p) => {
-      if (state.scope === "china" && p.country !== "中国") return false;
-      if (state.layer === "records") return true;
-      if (state.layer === "county") {
-        if (overview)
-          return (
-            provinceIds.has(p.id) ||
-            (p.type === "county" &&
-              (state.records[p.id] || p.id === state.selected))
-          );
-        if (p.type !== "county" && !(p.taiwan && p.type === "prefecture"))
-          return false;
-        return (
-          !p.bbox || !countyViewport || intersectsBounds(p.bbox, countyViewport)
-        );
+    return visiblePlaces(byId, state, map.getZoom(), countyViewport);
+  }
+
+  // Filter the annotations using the country's real multipolygon. The underlying
+  // satellite and physical map stay continuous across political borders.
+  const scopedLayers = style.layers
+    .filter(
+      (layer) =>
+        layer.id.startsWith("metro-") ||
+        [
+          "place-labels",
+          "railways",
+          "railway-overview",
+          "railway-stations",
+        ].includes(layer.id),
+    )
+    .map(({ id, filter }) => ({ id, filter }));
+  let geographicWindow, windowScope, filterKey;
+  function updateSourceScope() {
+    if (!loaded || disposed || !chinaBoundary) return;
+    if (sourceScope !== state.scope) {
+      sourceScope = state.scope;
+      for (const { id, filter } of scopedLayers) {
+        if (!id.startsWith("metro-") && id !== "railway-overview") continue;
+        const rule = ["==", ["get", "scope"], state.scope];
+        map.setFilter(id, filter ? ["all", filter, rule] : rule);
       }
-      if (state.layer === "prefecture")
-        return (
-          p.type === "prefecture" ||
-          ["cn-810000", "cn-820000"].includes(p.id) ||
-          (p.type === "county" && p.parent === "海南省" && !p.prefectureId)
-        );
-      if (state.layer === "city") return touristIds.has(p.id);
-      return p.type === state.layer;
-    });
+    }
+    // Most street tiles are wholly inside or outside China. Only ask a vector
+    // worker to evaluate the outline when the map actually straddles a border.
+    const bounds = viewportBounds(map.getBounds());
+    if (
+      !containsBounds(geographicWindow, bounds) ||
+      geographicWindow[2] - geographicWindow[0] > (bounds[2] - bounds[0]) * 2
+    ) {
+      geographicWindow = bufferBounds(bounds);
+      windowScope = geography.extent(geographicWindow);
+    }
+    const key = [windowScope, state.scope].join("|");
+    if (key === filterKey) return;
+    filterKey = key;
+    const rule =
+      windowScope === "mixed"
+        ? state.scope === "china"
+          ? ["within", chinaBoundary]
+          : ["!", ["within", chinaBoundary]]
+        : windowScope === state.scope
+          ? null
+          : ["==", 1, 0];
+    for (const { id, filter } of scopedLayers) {
+      if (id.startsWith("metro-") || id === "railway-overview") continue;
+      map.setFilter(
+        id,
+        rule && filter ? ["all", filter, rule] : rule || filter || null,
+      );
+    }
   }
   function render() {
     if (!loaded || disposed) return;
     const modeKey = [
       state.scope,
+      state.layer,
       state.basemap,
       state.transit,
       state.railway,
@@ -903,11 +937,23 @@ function mount(root, { places, onSelect, stats = false, view }) {
           .getSource("land")
           .setData(collection(countries.map((p) => feature(shape(p)))));
       }
-      if (root.dataset.scope !== state.scope)
+      updateSourceScope();
+      const displayScope = flightView ? "world" : state.scope;
+      if (root.dataset.scope !== displayScope)
         map.setProjection({
-          type: state.scope === "china" ? "mercator" : "globe",
+          type: displayScope === "china" ? "mercator" : "globe",
         });
-      root.dataset.scope = state.scope;
+      root.dataset.scope = displayScope;
+      // Province names are supplied by the selectable overview. Delay the extra
+      // basemap city labels consistently across provinces, including Hainan.
+      map.setLayerZoomRange(
+        "place-labels",
+        state.scope === "china" &&
+          ["county", "prefecture"].includes(state.layer)
+          ? 6
+          : 4,
+        24,
+      );
       map.setLayoutProperty(
         "satellite",
         "visibility",
@@ -979,7 +1025,10 @@ function mount(root, { places, onSelect, stats = false, view }) {
         railLoaded = true;
         getJSON("./railways-overview.json")
           .then((data) => {
-            if (!disposed) map.getSource("railwayOverview").setData(data);
+            if (!disposed)
+              map
+                .getSource("railwayOverview")
+                .setData(splitRailByScope(data, geography.point));
           })
           .catch(() => {
             railLoaded = false;
@@ -991,11 +1040,10 @@ function mount(root, { places, onSelect, stats = false, view }) {
       countyNote.hidden = true;
       return;
     }
-    const countyDetail = map.getZoom() >= countyOverviewZoom;
-    if (
-      ["county", "records", "prefecture"].includes(state.layer) &&
-      countyDetail
-    ) {
+    const countyDetail = map.getZoom() >= countyDetailZoom;
+    const overview =
+      !markedOnly() && isProvinceOverview(state.layer, map.getZoom());
+    if ((state.layer === "county" || markedOnly()) && countyDetail) {
       const box = viewportBounds(map.getBounds());
       // At closer scales drop the previously loaded large window, even if it contains this one.
       if (
@@ -1010,11 +1058,13 @@ function mount(root, { places, onSelect, stats = false, view }) {
     const key = [
       state.scope,
       state.layer,
+      state.statusFilter,
       state.selected,
       recordsVersion,
       geometryVersion,
       viewportVersion,
       countyDetail,
+      overview,
       band,
     ].join("|");
     if (key === lastDataKey) return;
@@ -1031,8 +1081,7 @@ function mount(root, { places, onSelect, stats = false, view }) {
     counties.visible(candidates.filter(inRange).map((p) => p.countyChunk));
     updateCountyNotice();
     for (const p of candidates) {
-      const drill =
-        state.layer === "county" && !countyDetail && provinceIds.has(p.id);
+      const drill = overview;
       const countyPin = p.countyChunk && !inRange(p);
       const props = {
         id: p.id,
@@ -1048,12 +1097,13 @@ function mount(root, { places, onSelect, stats = false, view }) {
             : "",
       };
       // Cities are point destinations even when they also have an administrative record.
-      const g = state.layer === "city" || countyPin ? null : shape(p);
+      const cityPoint = !markedOnly() && state.layer === "city";
+      const g = cityPoint || countyPin ? null : shape(p);
       if (g) polygons.push(feature(g, props));
       if (
         (p.type === "country" && (p.labelRank || 5) <= Math.max(2, band + 1)) ||
         (!g && p.type !== "country") ||
-        (state.layer === "county" && countyDetail) ||
+        (!markedOnly() && state.layer === "county" && countyDetail) ||
         drill ||
         props.status ||
         props.selected ||
@@ -1168,7 +1218,9 @@ function mount(root, { places, onSelect, stats = false, view }) {
     try {
       const index = await metroIndex();
       const files = index
-        .filter(([, boxes]) => boxes.some(overlaps))
+        .filter(([, boxes]) =>
+          boxes.some((box) => overlaps(box) && boxScope(box) === state.scope),
+        )
         .map(([file]) => file);
       const key = files.join("|");
       if (key === metroKey) return;
@@ -1180,20 +1232,26 @@ function mount(root, { places, onSelect, stats = false, view }) {
               getJSON(file)
                 .then((cities) =>
                   collection(
-                    cities.flatMap(([, box, lines, stations]) => [
-                      ...lines.map(([bbox, color, ref, line]) =>
-                        feature(
-                          { type: "LineString", coordinates: decodeLine(line) },
-                          { color: color || "#999fa3", ref },
+                    cities.flatMap(([, box, lines, stations]) => {
+                      const scope = boxScope(box);
+                      return [
+                        ...lines.map(([, color, ref, line]) =>
+                          feature(
+                            {
+                              type: "LineString",
+                              coordinates: decodeLine(line),
+                            },
+                            { scope, color: color || "#999fa3", ref },
+                          ),
                         ),
-                      ),
-                      ...stations.map(([lon, lat, name]) =>
-                        feature(
-                          { type: "Point", coordinates: [lon, lat] },
-                          { name },
+                        ...stations.map(([lon, lat, name]) =>
+                          feature(
+                            { type: "Point", coordinates: [lon, lat] },
+                            { scope, name },
+                          ),
                         ),
-                      ),
-                    ]),
+                      ];
+                    }),
                   ),
                 )
                 .catch((error) => {
@@ -1223,8 +1281,8 @@ function mount(root, { places, onSelect, stats = false, view }) {
       return;
     }
     map.flyTo({
-      center: state.scope === "china" ? [104, 35] : [105, 25],
-      zoom: state.scope === "china" ? 2.5 : 1.5,
+      center: state.scope === "china" ? [104, 35] : [15, 30],
+      zoom: state.scope === "china" ? 2.5 : 0.8,
       pitch: 0,
       bearing: 0,
       padding: 0,
@@ -1233,7 +1291,7 @@ function mount(root, { places, onSelect, stats = false, view }) {
   }
   function focus(id, { street = false } = {}) {
     const p = byId.get(id);
-    if (!p) return;
+    if (!p || !placeInScope(p, state.scope)) return;
     state.selected = id;
     render();
     let g = shape(p);
@@ -1588,6 +1646,7 @@ function mount(root, { places, onSelect, stats = false, view }) {
     refine();
     metros();
   });
+  map.on("move", updateSourceScope);
   map.on("moveend", () => {
     render();
     refine();
@@ -1608,14 +1667,20 @@ function mount(root, { places, onSelect, stats = false, view }) {
     if (!hits.length) return;
     // A neighboring label may overlap the polygon being tapped at district scale.
     const polygon =
+      !markedOnly() &&
       state.layer === "county" &&
-      map.getZoom() >= countyOverviewZoom &&
+      map.getZoom() >= countyDetailZoom &&
       hits.find((hit) => hit.layer.id === "area-hit");
     const target = polygon || hits[0];
     if (target.properties.drill === true) {
       map.flyTo({
         center: e.lngLat,
-        zoom: Math.max(5.6, map.getZoom() + 1.6),
+        zoom: Math.max(
+          state.layer === "prefecture"
+            ? prefectureDetailZoom + 1
+            : countyDetailZoom + 1,
+          map.getZoom() + 1.6,
+        ),
         duration: reduced() ? 0 : 700,
       });
       return;

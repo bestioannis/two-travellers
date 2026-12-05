@@ -1,3 +1,4 @@
+import { placeInScope } from "./county-map.js";
 let networkPromise;
 const normalize = (text) =>
   String(text || "")
@@ -224,7 +225,7 @@ function catalogCityNames(places) {
   }
   return cityNames;
 }
-export async function routesForCity(place, places) {
+export async function routesForCity(place, places, scope) {
   networkPromise ||= fetch("./flight-network.json")
     .then((r) => {
       if (!r.ok) throw Error("航线资料暂时无法载入");
@@ -257,6 +258,8 @@ export async function routesForCity(place, places) {
       airport = airports[end],
       edge = start + ":" + end;
     if (!source || !airport || edges.has(edge)) continue;
+    if (scope === "world" && !placeInScope({ countryCode: airport[2] }, scope))
+      continue;
     edges.add(edge);
     const mode = source[2] === airport[2] ? "domestic" : "international";
     const fromPoint = source.slice(3, 5),
