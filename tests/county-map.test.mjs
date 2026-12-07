@@ -83,7 +83,9 @@ test("an unavailable province waits for retry; tearing down the map cancels a do
   assert.equal(updates(), 1);
 });
 
-import { visiblePlaces, placeInScope } from "../county-map.js";
+import { visiblePlaces, placeInScope, isHainanDirectCounty, inRing } from "../county-map.js";
+import { combineCatalog } from "../catalog.js";
+import { catalogCoverage } from "../journal-stats.js";
 const catalog = [
   { id: "cn-460000", type: "region", name: "海南省", countryCode: "CN" },
   { id: "cn-360000", type: "region", name: "江西省", countryCode: "CN" },
@@ -128,22 +130,22 @@ const records = {
   osaka: { status: "wish" },
   museum: { status: "visited" },
   "cn-469028": { status: "visited" },
+  "cn-460100": { status: "wish" },
   "country-CN": { status: "visited" },
+  "country-FR": { status: "visited" },
 };
 const visible = (scope, layer, zoom, statusFilter = "all") =>
   visiblePlaces(byId, { scope, layer, records, statusFilter }, zoom, null).map(
     (p) => p.id,
   );
 
-test("China and Overseas are disjoint for countries, city markers, queries and stats records, including Hong Kong, Macao and Taiwan", () => {
+test("China and Overseas stay disjoint when choosing a layer, including Hong Kong, Macao and Taiwan", () => {
   assert.deepEqual(visible("world", "country", 2), ["country-FR"]);
   assert.deepEqual(visible("china", "country", 2), ["country-CN"]);
   assert.deepEqual(visible("world", "city", 5), ["osaka"]);
-  assert.deepEqual(visible("world", "records", 3), ["osaka", "museum"]);
-  assert.deepEqual(visible("china", "records", 3), ["cn-469028", "country-CN"]);
   assert(placeInScope({ country: "中国" }, "china"));
 });
-test("prefecture browsing drills from provinces uniformly; Hainan direct counties remain selectable only in district browsing", () => {
+test("prefecture browsing drills from provinces uniformly and exposes Hainan's direct counties at the same detail zoom", () => {
   assert.deepEqual(visible("china", "prefecture", 2.5), [
     "cn-460000",
     "cn-360000",
@@ -153,22 +155,50 @@ test("prefecture browsing drills from provinces uniformly; Hainan direct countie
   assert(
     prefectures.includes("cn-460100") && prefectures.includes("cn-360100"),
   );
-  assert(!prefectures.includes("cn-469028"));
+  assert(prefectures.includes("cn-469028"));
   assert(visible("china", "county", 6).includes("cn-469028"));
   assert(visible("china", "county", 6).includes("taibei"));
 });
-test("a selected record status spans every geography type and never restores unmatched selectable overlays", () => {
-  assert.deepEqual(visible("world", "country", 2, "wish"), ["osaka"]);
-  assert.deepEqual(visible("world", "city", 2, "visited"), ["museum"]);
+test("status filters only draw records from the chosen scope and layer", () => {
+  assert.deepEqual(visible("world", "country", 2, "wish"), []);
+  assert.deepEqual(visible("world", "city", 2, "wish"), ["osaka"]);
+  assert.deepEqual(visible("world", "city", 2, "visited"), []);
+  assert.deepEqual(visible("world", "country", 2, "marked"), ["country-FR"]);
   assert.deepEqual(visible("china", "prefecture", 2, "visited"), [
     "cn-469028",
-    "country-CN",
+  ]);
+  assert.deepEqual(visible("china", "prefecture", 2, "marked"), [
+    "cn-469028", "cn-460100",
   ]);
   assert.deepEqual(visible("china", "county", 2, "wish"), []);
 });
 
 import { readFileSync } from "node:fs";
 import { createScopeIndex, splitRailByScope } from "../county-map.js";
+test("all 19 Hainan provincial subdivisions are reachable, retain their actual level and have real map geometry", () => {
+  const load = (name) => JSON.parse(readFileSync(new URL("../" + name, import.meta.url)));
+  const places = combineCatalog(load("atlas.json"), load("extra.json"), load("china-localities.json"));
+  const ids = new Map(places.map(p => [p.id, p]));
+  const state = { layer: "prefecture", scope: "china", statusFilter: "all" };
+  const hainan = visiblePlaces(ids, state, 5, null).filter(p => p.id.startsWith("cn-46"));
+  assert.deepEqual(hainan.filter(p => p.type === "prefecture").map(p => p.name).sort(),
+    ["三亚市", "三沙市", "儋州市", "海口市"].sort());
+  const sansha = hainan.find(p => p.id === "cn-460300");
+  assert.ok(Math.abs(sansha.lon - 112.3488) < .01 && Math.abs(sansha.lat - 16.831) < .01);
+  const direct = hainan.filter(isHainanDirectCounty);
+  assert.equal(hainan.length, 19);
+  assert.equal(direct.length, 15);
+  const boundaries = load("counties-46.json");
+  const counts = catalogCoverage(places).denominator;
+  for (const p of direct) {
+    assert.ok(counts.counties.has(p.id) && !counts.prefectures.has(p.id), p.name);
+    assert.equal(p.countyChunk, "counties-46.json");
+    const geo = boundaries[p.id];
+    const polygons = geo.type === "Polygon" ? [geo.coordinates] : geo.coordinates;
+    assert.ok(polygons.some(([outer, ...holes]) =>
+      inRing([p.lon, p.lat], outer) && !holes.some(hole => inRing([p.lon, p.lat], hole))), p.name);
+  }
+});
 test("Hong Kong and Macau city centres use their WGS84 coastlines, while overseas metros stay outside", () => {
   const coast = JSON.parse(
     readFileSync(new URL("../china-coasts.json", import.meta.url)),
