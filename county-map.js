@@ -156,15 +156,35 @@ export function isProvinceOverview(layer, zoom) {
   );
 }
 
-// A status view spans place types, so a saved city also appears while browsing countries.
+export function isHainanDirectCounty(place) {
+  return place.type === "county" && /^cn-4690\d{2}$/.test(place.id);
+}
+
+export function matchesMapLayer(place, layer) {
+  if (layer === "prefecture") {
+    // Hainan administers 15 county-level places directly alongside its four prefectures.
+    return (
+      place.type === "prefecture" ||
+      isHainanDirectCounty(place) ||
+      place.id === "cn-810000" ||
+      place.id === "cn-820000"
+    );
+  }
+  if (layer === "county")
+    return place.type === "county" || (!!place.taiwan && place.type === "prefecture");
+  if (layer === "city") return !!place.tourist;
+  return place.type === layer;
+}
+
 export function visiblePlaces(byId, state, zoom, countyViewport) {
   const filtered = state.statusFilter && state.statusFilter !== "all";
-  if (state.layer === "records" || filtered) {
+  if (filtered) {
     return Object.entries(state.records).flatMap(([id, record]) => {
       const p = byId.get(id);
       return p &&
         placeInScope(p, state.scope) &&
-        (!filtered || record.status === state.statusFilter)
+        matchesMapLayer(p, state.layer) &&
+        (state.statusFilter === "marked" || record.status === state.statusFilter)
         ? [p]
         : [];
     });
@@ -173,20 +193,13 @@ export function visiblePlaces(byId, state, zoom, countyViewport) {
   const result = [];
   for (const p of byId.values()) {
     if (!placeInScope(p, state.scope)) continue;
-    let show;
-    if (overview) show = province(p);
-    else if (state.layer === "county")
-      show =
-        (p.type === "county" || (p.taiwan && p.type === "prefecture")) &&
-        (!p.bbox ||
-          !countyViewport ||
-          intersectsBounds(p.bbox, countyViewport));
-    else if (state.layer === "prefecture")
-      show =
-        p.type === "prefecture" || p.id === "cn-810000" || p.id === "cn-820000";
-    else if (state.layer === "city") show = p.tourist;
-    else show = p.type === state.layer;
-    if (show) result.push(p);
+    const inLayer = overview ? province(p) : matchesMapLayer(p, state.layer);
+    if (!inLayer) continue;
+    if (
+      state.layer === "county" && !overview && p.bbox && countyViewport &&
+      !intersectsBounds(p.bbox, countyViewport)
+    ) continue;
+    result.push(p);
   }
   return result;
 }

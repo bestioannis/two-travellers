@@ -1,34 +1,25 @@
 import { people } from "./journal-stats.js";
 
-export function mountMarkPicker(root, { placeId, store, notify }) {
+export function mountMarkPicker(root, { placeId, member, store, notify }) {
   let busy = false,
     confirmation = null;
-  const member = () => store.member();
   const saved = (who) => store.records(who)[placeId] || null;
   root.className = "trip-editor";
-  root.innerHTML = `<div class="traveller-picker" role="group" aria-label="选择旅行者">
-    <button type="button" data-actor="a"><span>Muir</span><small></small></button>
-    <button type="button" data-actor="b"><span>Nancy</span><small></small></button>
-  </div><div class="trip-actions" role="group" aria-label="地点标记">
+  root.innerHTML = `<div class="mark-owner" data-owner="${member}"><strong>${people[member]} 的标记</strong><small></small></div><div class="trip-actions" role="group" aria-label="地点标记">
     <button type="button" data-mark="visited"><b aria-hidden="true">✓</b> 去过</button>
     <button type="button" data-mark="wish"><b aria-hidden="true">♡</b> 想去</button>
     <button type="button" class="unmark" data-remove>取消标记</button></div>
     <div class="trip-confirm" hidden><p></p><button type="button" data-confirm>确认移除</button><button type="button" data-keep>保留</button></div>`;
   const confirm = root.querySelector(".trip-confirm");
   function refresh() {
-    const who = member(),
+    const who = member,
       r = saved(who);
-    for (const button of root.querySelectorAll("[data-actor]")) {
-      const id = button.dataset.actor,
-        value = saved(id);
-      button.setAttribute("aria-pressed", String(id === who));
-      button.querySelector("small").textContent =
-        value?.status === "visited"
-          ? "去过"
-          : value?.status === "wish"
-            ? "想去"
-            : "未标记";
-    }
+    root.querySelector(".mark-owner small").textContent =
+      r?.status === "visited"
+        ? "去过"
+        : r?.status === "wish"
+          ? "想去"
+          : "未直接标记";
     for (const b of root.querySelectorAll("[data-mark]"))
       b.setAttribute("aria-pressed", String(r?.status === b.dataset.mark));
     root.querySelector("[data-remove]").hidden = !r;
@@ -55,15 +46,12 @@ export function mountMarkPicker(root, { placeId, store, notify }) {
   async function click(e) {
     const b = e.target.closest("button");
     if (!b || busy) return;
-    const who = member(),
+    const who = member,
       r = saved(who),
       email = store.state().email;
     busy = true;
     try {
-      if (b.dataset.actor) {
-        confirmation = null;
-        store.setMember(b.dataset.actor);
-      } else if (b.dataset.mark) {
+      if (b.dataset.mark) {
         confirmation = null;
         await store.save(placeId, { status: b.dataset.mark }, who);
         notify(

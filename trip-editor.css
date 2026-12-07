@@ -4,42 +4,21 @@
 .trip-editor [hidden] {
   display: none;
 }
-.traveller-picker,
-.trip-actions {
+.mark-owner {
   display: flex;
-  align-items: stretch;
-  gap: 7px;
-}
-.traveller-picker button {
-  flex: 1;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 9px;
-  min-height: 43px;
-  padding: 5px 8px;
-  border: 1.5px solid #cfbcae;
-  border-radius: 13px;
-  background: #fffbf3;
-  color: #675346;
-}
-.traveller-picker button span {
-  font-size: 15px;
-  font-weight: 800;
-}
-.traveller-picker small {
-  font-size: 11px;
-  font-weight: 550;
-}
-.traveller-picker [data-actor="a"][aria-pressed="true"] {
-  border-color: #698b8d;
-  background: #d9efee;
+  align-items: baseline;
+  gap: 10px;
   color: #315955;
 }
-.traveller-picker [data-actor="b"][aria-pressed="true"] {
-  border-color: #b9777d;
-  background: #fbe0df;
+.mark-owner[data-owner="b"] {
   color: #743e50;
+}
+.mark-owner small {
+  color: #6c5d52;
+}
+.trip-actions {
+  display: flex;
+  gap: 7px;
 }
 .trip-actions {
   margin-top: 8px;

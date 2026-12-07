@@ -206,7 +206,7 @@ body[data-view="map"] .search-wrap,
 body[data-view="map"] #map-page .map-head,
 body[data-view="map"] nav,
 .map-zoom,
-.map-mark-tools .status-switch {
+.footprint-controls {
   background: var(--cream);
   border: 1.5px solid var(--inkline);
   box-shadow:
@@ -347,11 +347,47 @@ body[data-view="map"] #map-page .map-head {
   gap: 7px;
   pointer-events: none;
 }
+.footprint-controls {
+  pointer-events: auto;
+  padding: 4px;
+}
+.map-members,
 .map-mark-tools .status-switch {
   display: flex;
-  padding: 3px;
+  align-items: center;
   gap: 3px;
-  pointer-events: auto;
+}
+.map-members {
+  border-bottom: 1px solid #e4d6c5;
+  padding: 0 1px 4px;
+  margin-bottom: 3px;
+}
+.map-members button {
+  padding: 4px 11px;
+  min-height: 32px;
+  border-radius: 10px;
+  color: #705d51;
+  font-weight: 700;
+}
+.map-members [data-map-member="a"][aria-pressed="true"] {
+  background: #d2e9e7;
+  color: #315955;
+}
+.map-members [data-map-member="b"][aria-pressed="true"] {
+  background: #f9dddd;
+  color: #743e50;
+}
+.status-switch [data-status="marked"][aria-pressed="true"] {
+  background: #dce8f1;
+  color: #435b6b;
+}
+#footprint-sources {
+  font-size: 13px;
+  color: #695346;
+}
+#footprint-sources summary {
+  cursor: pointer;
+  padding: 5px 0;
 }
 .status-switch button {
   padding: 5px 10px;
@@ -360,8 +396,19 @@ body[data-view="map"] #map-page .map-head {
   font-size: 13px;
   border-radius: 12px;
 }
-.status-switch i {
-  font-style: normal;
+.status-switch [data-status="visited"]::before,
+.status-switch [data-status="wish"]::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border: 1px solid #846a5355;
+  border-radius: 50%;
+  margin-right: 4px;
+  background: #5ae5b2;
+}
+.status-switch [data-status="wish"]::before {
+  background: #ffb186;
 }
 .status-switch [data-status="all"][aria-pressed="true"] {
   background: #f5dfaa;
@@ -375,11 +422,9 @@ body[data-view="map"] #map-page .map-head {
   color: #7b4555;
 }
 #map-filter-count {
-  background: #fff8ecf5;
-  color: #594a41;
-  border: 1px solid #c5afa1;
-  padding: 2px 9px;
-  border-radius: 14px;
+  margin-left: auto;
+  padding: 2px 7px;
+  color: #685848;
   font-size: 12px;
 }
 body.viewing-flights .map-mark-tools,

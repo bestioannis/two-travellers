@@ -74,18 +74,13 @@
           <article class="map-card">
             <div class="map-head">
               <div class="scope">
-                <button data-scope="world">海外</button
-                ><button data-scope="china">中国</button>
+                <button data-scope="china">中国</button
+                ><button data-scope="world">海外</button>
               </div>
               <select id="layer" aria-label="地图标记层级"></select>
               <details id="map-settings" class="map-settings">
                 <summary><i data-i="stack"></i>图层</summary>
                 <div class="settings-menu">
-                  <label for="basemap">底图</label
-                  ><select id="basemap" aria-label="底图样式">
-                    <option value="satellite">卫星</option>
-                    <option value="normal">地图</option>
-                  </select>
                   <button type="button" id="transit" aria-pressed="true">
                     地铁 / 轻轨
                   </button>
@@ -103,19 +98,19 @@
             <div class="canvas-frame">
               <div id="atlas" aria-label="可交互旅行地图"></div>
               <div class="map-mark-tools">
-                <div
-                  class="status-switch"
-                  role="group"
-                  aria-label="显示哪些地点"
-                >
-                  <button data-status="all" aria-pressed="true">全部</button
-                  ><button data-status="visited" aria-pressed="false">
-                    <i aria-hidden="true">✓</i> 去过</button
-                  ><button data-status="wish" aria-pressed="false">
-                    <i aria-hidden="true">♡</i> 想去
-                  </button>
+                <div class="footprint-controls">
+                  <div class="map-members" role="group" aria-label="查看谁的足迹">
+                    <button type="button" data-map-member="a" aria-pressed="true">Muir</button>
+                    <button type="button" data-map-member="b" aria-pressed="false">Nancy</button>
+                    <span id="map-filter-count" role="status"></span>
+                  </div>
+                  <div class="status-switch" role="group" aria-label="显示哪些地点">
+                    <button data-status="marked" aria-pressed="true">全部足迹</button>
+                    <button data-status="visited" aria-pressed="false">去过</button>
+                    <button data-status="wish" aria-pressed="false">想去</button>
+                    <button data-status="all" aria-pressed="false">浏览地点</button>
+                  </div>
                 </div>
-                <span id="map-filter-count" role="status" hidden></span>
               </div>
               <section
                 id="flight-panel"
@@ -194,29 +189,6 @@
           </select>
         </div>
         <div id="stats"></div>
-        <article class="map-card stats-map-card">
-          <div class="map-head">
-            <h2>足迹地图</h2>
-            <select id="stat-member" aria-label="足迹地图旅行者">
-              <option value="all">两人全部</option>
-              <option value="a">Muir</option>
-              <option value="b">Nancy</option>
-            </select>
-          </div>
-          <div class="canvas-frame">
-            <div id="stats-atlas" aria-label="旅行记录分布地图"></div>
-            <div class="map-zoom">
-              <button id="stats-plus" aria-label="放大足迹地图">＋</button
-              ><button id="stats-minus" aria-label="缩小足迹地图">−</button
-              ><button id="stats-reset" aria-label="足迹地图全览">⌖</button>
-            </div>
-          </div>
-          <div class="legend">
-            <span><em class="dot visited"></em>去过</span
-            ><span><em class="dot wish"></em>想去</span>
-          </div>
-          <p id="stat-empty" class="stats-hint"></p>
-        </article>
         <div id="stats-breakdown"></div>
       </section>
       <div id="loading" role="status">正在展开地图…</div>

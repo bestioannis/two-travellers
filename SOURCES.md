@@ -39,9 +39,11 @@
 
 ## 街道与旅行记录图层
 
-应用按当前视野从 [OpenFreeMap](https://openfreemap.org/) 加载 [OpenMapTiles](https://openmaptiles.org/) 格式的 [OpenStreetMap](https://www.openstreetmap.org/copyright) 矢量图块，用于街道、建筑、公园、水体与道路名称。放大超过源图块分辨率后继续绘制同一批矢量要素。服务请求包含图块坐标。个人手记、日期和去过或想去的标记保存在原有旅行册中。
+应用按当前视野从 [OpenFreeMap](https://openfreemap.org/) 加载 [OpenMapTiles](https://openmaptiles.org/) 格式的 [OpenStreetMap](https://www.openstreetmap.org/copyright) 矢量图块，用于卫星影像上的地名、道路和轨道交通叠加层。放大超过源图块分辨率后继续绘制同一批矢量要素。服务请求包含图块坐标。个人手记、日期和去过或想去的标记保存在原有旅行册中。
 
 国家及地区目录将 Natural Earth 国界按地区编码合并，保留同一目的地下已有地点记录的索引。台湾图层含 22 个县市和 64 个主要景点。县市边界来自[国土测绘中心行政区界线](https://data.gov.tw/dataset/7442)，参照 2025 年县市边界。景点名称、坐标与部分介绍来自[交通部观光署观光资讯资料库](https://data.gov.tw/dataset/7777)。县市与景点资料按[政府资料开放授权条款第 1 版](https://data.gov.tw/license)使用，已简化边界、转换文字并整理旅行提示。
+
+海南地级市视图提供海口、三亚、三沙、儋州和 15 个省直辖县级行政区。三沙标记定位到永兴岛，县级行政区按实际层级统计。[海南省政府区划资料](https://www.hainan.gov.cn/hainan/zcfw/202104/70cab629a2b54696a5460b7f695e7a8d/files/0bd14404d150488da33e9dc619a77a5c.pdf#page=22)。
 
 海南省直辖县级行政区、香港十八区和澳门八个区域的多边形来自[阿里云 DataV 行政区划边界](https://datav.aliyun.com/portal/school/atlas/area_selector)。地铁与轻轨线路、颜色和车站来自 [OpenStreetMap Subway Validator](https://maps.mail.ru/osm/tools/subways/latest/) 2026-11-16 的全球网络快照。几何和颜色均由 OpenStreetMap 贡献者维护，遵循 [ODbL](https://www.openstreetmap.org/copyright)。线路无配色时使用中性灰。数据按视野分块读取，普通铁路使用独立开关。
 
@@ -57,7 +59,7 @@ travel-tips.json 包含 148 条目的地提示。中文维基导游的改写内�
 
 旅行城市层使用 tourist-cities.json 中的 538 个目的地，按国家的主要旅游门户、历史文化城市与度假目的地整理，保留对应 Wikivoyage 国家指南链接供核对。这是精选目录，不是客流排名，也不表示未列出的城市不值得旅行；既有记录不会删除。
 
-普通地图的配色与图层基于 [OpenFreeMap Liberty](https://github.com/hyperknot/openfreemap) 样式调整，底图数据 © OpenStreetMap 贡献者，按 ODbL 使用。
+足迹页面固定使用卫星底图。海外城市与省州的对应关系采用同一国家内 Natural Earth 行政区多边形的包含关系。
 
 星空背景取自 NASA Scientific Visualization Studio 的 [Deep Star Maps 2020](https://svs.gsfc.nasa.gov/4851/)，采用真实恒星资料制作的全天星图（NASA/Goddard Space Flight Center Scientific Visualization Studio；Gaia / ESA）。这是固定背景图，不是实时天文定位。
 
