@@ -6,9 +6,9 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 shell = sorted("""
 index.html manifest.webmanifest style.css travel-ui.css trip-editor.css maplibre-gl.css
-app.js globe.js county-map.js catalog.js store.js config.js update-client.js trip-editor.js journal-stats.js
+app.js globe.js county-map.js catalog.js footprints.js footprint-regions.js store.js config.js update-client.js trip-editor.js journal-stats.js
 flights.js flight-panel.js places-guide.js mainland-names.js maplibre-gl.mjs maplibre-gl-worker.mjs
-atlas.json extra.json china-localities.json china-coasts.json normal-style.json tourist-cities.json travel-tips.json starfield.jpg travel-pals.png
+atlas.json extra.json china-localities.json china-coasts.json tourist-cities.json travel-tips.json starfield.jpg travel-pals.png
 assets/apple-touch-icon.png assets/icon-192.png assets/icon-512.png
 """.split())
 optional = sorted({
